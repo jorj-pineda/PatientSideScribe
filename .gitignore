@@ -1,0 +1,37 @@
+# Private visit data. Only synthetic fixtures belong in this repository.
+**/fixtures/real/
+visits/
+transcripts/
+*.[tT]ranscript.*
+[tT]ranscript.*
+*.[tT]ranscript
+*-transcript.*
+*_transcript.*
+*.srt
+*.vtt
+*.wav
+*.mp3
+*.ogg
+*.opus
+*.m4a
+*.aac
+*.flac
+*.caf
+*.webm
+*.sqlite*
+
+# Local models
+*.gguf
+ggml-*.bin
+
+# Secrets
+.env*
+
+# Build output
+node_modules/
+dist/
+target/
+src-tauri/gen/schemas/
+
+.DS_Store
+.audit/
