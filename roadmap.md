@@ -78,6 +78,10 @@ visit can be saved, reopened, and deleted offline without microphone access.
       a synthetic source while another app was in front.
 - [ ] Check the same control in the Windows system tray. The code compiles for
       Windows but has not run there.
+- [x] Keep a recording's key and saved audio when syncing its folder fails after
+      a segment gets its final name. The recording stops with a storage error.
+      Tested with synthetic audio on macOS by denying read access to the folder,
+      for a first and a later segment.
 - [ ] Test disk exhaustion, device disconnection, crashes, and sleep. On phones,
       keep recording through screen lock and app switching. Provide persistent
       status and a stop control where supported. Test calls and route changes.

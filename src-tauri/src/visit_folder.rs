@@ -91,6 +91,7 @@ pub struct VisitFolder {
     id: String,
     recipient: pq::Recipient,
     segments: u32,
+    published_samples: u64,
     /// Keeps the library, in this app or a second copy of it, away from the
     /// visit while it is being recorded.
     lock: Option<File>,
@@ -119,9 +120,11 @@ impl VisitFolder {
             id,
             recipient: identity.to_public(),
             segments: 0,
+            published_samples: 0,
             lock: None,
         };
-        let saved = folder.write(KEY_FILE, &locked_key).and_then(|()| {
+        let saved = folder.publish(KEY_FILE, &locked_key).and_then(|()| {
+            folder.sync_folder()?;
             let key = File::open(folder.path.join(KEY_FILE))?;
             key.try_lock().map_err(|_| PathError::Storage)?;
             folder.lock = Some(key);
@@ -156,11 +159,16 @@ impl VisitFolder {
         self.segments > 0
     }
 
+    pub fn published_samples(&self) -> u64 {
+        self.published_samples
+    }
+
     pub fn write_segment(&mut self, sample_rate: u32, samples: &[i16]) -> Result<(), PathError> {
         let wav = wav(sample_rate, samples).map_err(|_| PathError::Storage)?;
-        self.write_encrypted(&audio_file(self.segments + 1), &wav)?;
+        self.publish_encrypted(&audio_file(self.segments + 1), &wav)?;
         self.segments += 1;
-        Ok(())
+        self.published_samples += samples.len() as u64;
+        self.sync_folder()
     }
 
     pub fn finish(&self, summary: Summary) -> Result<(), PathError> {
@@ -188,20 +196,25 @@ impl VisitFolder {
 
     fn write_json(&self, name: &str, record: &impl Serialize) -> Result<(), PathError> {
         let json = serde_json::to_vec(record).map_err(|_| PathError::Storage)?;
-        self.write_encrypted(name, &json)
+        self.publish_encrypted(name, &json)?;
+        self.sync_folder()
     }
 
-    fn write_encrypted(&self, name: &str, plaintext: &[u8]) -> Result<(), PathError> {
+    fn publish_encrypted(&self, name: &str, plaintext: &[u8]) -> Result<(), PathError> {
         let ciphertext =
             age::encrypt(&self.recipient, plaintext).map_err(|_| PathError::Storage)?;
-        self.write(name, &ciphertext)
+        self.publish(name, &ciphertext)
     }
 
     /// A file gets its final name only once it is complete and on disk.
-    fn write(&self, name: &str, ciphertext: &[u8]) -> Result<(), PathError> {
+    fn publish(&self, name: &str, ciphertext: &[u8]) -> Result<(), PathError> {
         let partial = self.path.join(format!("{name}{PARTIAL_SUFFIX}"));
         write_new(&partial, ciphertext)?;
         fs::rename(&partial, self.path.join(name))?;
+        Ok(())
+    }
+
+    fn sync_folder(&self) -> Result<(), PathError> {
         #[cfg(unix)]
         File::open(&self.path)?.sync_all()?;
         Ok(())
