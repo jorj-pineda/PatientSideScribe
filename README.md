@@ -1,80 +1,87 @@
-# PatientSideScribe
+# Patient Side Scribe
 
-A local, open-source patient-side medical scribe. It records clinic visits with
-consent, transcribes them on-device, and turns them into plain-language summaries
-the patient can keep.
+Patient Side Scribe is a free, open-source app for patients who want to remember
+what happened at a medical appointment. The goal is to let you look up a follow-up
+task and replay the moment it came up.
 
-## The problem
+**Status: design and setup, Phase 0.** The desktop preview shows one fictional
+visit in English and Spanish. It cannot record, play audio, or save visits.
+We're targeting macOS, Windows, Android, and iPhone. Release dates and device requirements are open.
+The first release will support one patient profile, with the interface,
+consent prompts, and transcription available in English and Spanish.
+Phones will work independently, without a computer.
 
-Patients leave appointments with confusing notes, unclear medication changes, and
-no written follow-up they can actually read. Clinician-side scribes help
-providers, but patients still go home without a clear record of what happened.
+## Run the development build
 
-## The solution
+Install Node.js 22.12 or newer, stable Rust, and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
+From the PatientSideScribe repository root, run `npm ci` and then `npm run dev`.
+Use the language control to review the sample in English and Spanish.
 
-A desktop app (and eventually mobile) that sits on the **patient's** side:
+## How a visit will work
 
-1. **Records** the visit — after the patient gets the clinician's consent.
-2. **Transcribes** the audio on-device using [whisper.cpp](https://github.com/ggerganov/whisper.cpp).
-3. **Summarizes** the visit in plain language using a small local LLM, pulling out
-   medications, follow-up tasks, and questions for next time.
+1. Ask everyone present for permission to record. Confirm consent in the app
+   before starting the microphone. The app will ask every time.
+2. Record the visit. On phones, recording will continue when you lock the
+   screen or switch apps. If a call interrupts capture, the app will tell you
+   and wait for your confirmation before restarting. Stop at any time.
+3. Transcribe the recording on the same device. Tap a timestamp to check
+   what you heard. This is the first planned usable release.
+4. In a later release, review a plain-language summary with medications,
+   follow-up tasks, and questions raised during the visit. Each item will link
+   to its source so you can check it.
 
-Everything runs locally. No audio or transcript leaves the device.
+Transcription can miss a word or get a number wrong. A summary can repeat that
+mistake. You'll still have the recording if transcription fails and the
+transcript if summarization fails. The app won't diagnose or recommend treatment.
 
-## Why local?
+## Planned after the first release
 
-HIPAA binds healthcare providers and their vendors, not patients. But sending
-health audio to the cloud creates unnecessary risk. Keeping everything on-device
-means the patient's recording stays under their control — no accounts, no
-uploads, no third-party processing.
+- Prepare questions before a visit, take notes during or afterward, and
+  bookmark moments in the recording. Your notes will stay separate from
+  what people said.
+- Import existing audio after confirming everyone agreed to the recording.
+- Read English and Spanish translations of transcripts and summaries
+  alongside the originals. Both directions will work on your device.
+- Ask questions about a visit, then eventually across your visit history.
+  Answers will cite the visit and passage or say when the record is unclear.
+- Keep separate profiles for family members in your care. Search and
+  questions will stay within the selected profile.
 
-## Planned stack
+## What stays on your device
 
-| Layer | Technology |
-|---|---|
-| Desktop shell | [Tauri v2](https://v2.tauri.app/) |
-| Backend | Rust |
-| Frontend | React + TypeScript |
-| Transcription | whisper.cpp via [whisper-rs](https://codeberg.org/tazz4843/whisper-rs) |
-| Summarization | Small local LLM (Phi-4-mini, Llama 3.2, or Gemma 4) |
+The app will process audio, transcripts, and summaries locally, without an
+account, analytics, or cloud inference. You can choose to download models or
+import compatible files offline. Once models are installed, you can use the
+whole visit workflow without an internet connection.
 
-Built in the same style as [AutoSubs](https://github.com/tmoroney/auto-subs),
-a Rust + Tauri app for on-device subtitle generation.
+The app will encrypt your local visit folders and optional SQLite search
+index by default. You can rebuild the index from the folders.
+Recordings stay until you delete them or set a retention period.
+After audio expires, you can still read the transcript but can't replay it.
 
-## Recording consent
+Planned exports include text, PDF, transcripts, and original audio. You'll
+also be able to move or back up visits using encrypted archives. Only you
+initiate exports and sharing. Ordinary exports may be unencrypted, and a
+sync or backup service could copy them. Deleting a visit won't erase copies
+outside the app.
 
-About a dozen US states require all-party consent to record a conversation. The
-app always prompts the patient to get the clinician's verbal OK before recording
-starts. The microphone does not activate until the consent flow is complete.
+## How we plan to build it
 
-## Status
+Tauri v2 will host a React and TypeScript interface. Rust will manage recording,
+storage, and local processing. We plan to use [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+for transcription and evaluate [llama.cpp](https://github.com/ggml-org/llama.cpp)
+for summaries. [AutoSubs](https://github.com/tmoroney/auto-subs) inspired the desktop design.
 
-This project is in early development. See [roadmap.md](roadmap.md) for the
-phased plan and [AGENTS.md](AGENTS.md) for contributor and agent guidelines.
+We'll test open-source default models on computers with 8 GB of RAM and
+evaluate larger options for 16 GB machines. These are targets. We'll measure
+phone performance separately before announcing support for specific devices.
 
-**Current phase:** 0 — Project scaffolding.
+## Contributing and licensing
 
-## Competition and prior art
+Read the [contributor guide](AGENTS.md) and [development roadmap](roadmap.md).
+Use synthetic visits only. Never submit real patient information.
 
-- **Health Passport** — Android-only recording app.
-- **RemiMinder** — Cloud-based.
-- **Clinician-side scribes** — Phlox, PrivateScribe, OpenScribe (for providers,
-  not patients).
-
-No open-source, fully local, patient-side visit summarizer was found.
-
-## Mobile roadmap
-
-The phone records the visit. Transcription and summarization happen afterward,
-on the phone (using smaller models) or on a home computer. Android ships first
-(APK on GitHub), iOS comes later. See Phase 7 in [roadmap.md](roadmap.md).
-
-## Contributing
-
-This project does not have application code yet, but contributions to planning,
-docs, and early scaffolding are welcome. See [AGENTS.md](AGENTS.md) for the
-safety and privacy rules that apply to all contributions.
-
-## License
-
-Not yet chosen. Candidates: MIT, Apache-2.0, GPLv3.
+The application uses the [Apache-2.0 license](LICENSE). Models have their own
+licenses. The app will remain free. Optional donations and GitHub Sponsors are
+the planned sources of funding.
