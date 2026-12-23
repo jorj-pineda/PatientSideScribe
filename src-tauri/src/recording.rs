@@ -495,12 +495,11 @@ fn record(
         signals: signals.clone(),
         last_input: None,
     };
-    let mut duration_ms = 0;
-    let mut all_saved = true;
+    let mut captured = Capture::default();
     if !signals.ended() {
         match microphone.open(consent, sink) {
             Ok(input) => {
-                (duration_ms, all_saved) = capture(shared, signals, input, buffer, &mut visit);
+                captured = capture(shared, signals, input, buffer, &mut visit);
             }
             Err(reason) => signals.interrupt(reason),
         }
@@ -508,7 +507,7 @@ fn record(
 
     let interruption = match signals.ending.get() {
         // Saving can still fail after the patient stops.
-        _ if !all_saved => Some(Interruption::Storage),
+        _ if captured.storage_failed => Some(Interruption::Storage),
         Some(Ending::Stopped) => None,
         Some(Ending::Interrupted(reason)) => Some(*reason),
         None => Some(Interruption::Unexpected),
@@ -518,6 +517,7 @@ fn record(
         return failed(interruption.unwrap_or(Interruption::NothingRecorded));
     }
 
+    let duration_ms = captured.duration_ms;
     let possible_gaps = signals.possible_gaps.load(Ordering::Relaxed);
     let finished = visit.finish(Summary {
         interruption,
@@ -540,15 +540,19 @@ fn record(
     }
 }
 
-/// Saves audio until the recording ends. Returns the length of the saved audio
-/// in milliseconds, and whether that is all of it.
+#[derive(Default)]
+struct Capture {
+    duration_ms: u64,
+    storage_failed: bool,
+}
+
 fn capture(
     shared: &Shared,
     signals: &Signals,
     input: OpenInput,
     mut buffer: Consumer<i16>,
     visit: &mut VisitFolder,
-) -> (u64, bool) {
+) -> Capture {
     let sample_rate = input.sample_rate;
     let segment_samples = SEGMENT_SECONDS * sample_rate as usize;
     {
@@ -564,7 +568,6 @@ fn capture(
     let to_ms = |samples: u64| samples * 1000 / u64::from(sample_rate);
     let mut pending = Vec::with_capacity(segment_samples * 2);
     let mut meter = Meter::default();
-    let mut saved_samples = 0;
     let mut last_input = Instant::now();
     loop {
         // Checked before emptying the buffer, so nothing captured before the end is missed.
@@ -585,10 +588,12 @@ fn capture(
                 .is_err()
             {
                 shared.end(Ending::Interrupted(Interruption::Storage));
-                return (to_ms(saved_samples), false);
+                return Capture {
+                    duration_ms: to_ms(visit.published_samples()),
+                    storage_failed: true,
+                };
             }
             pending.drain(..length);
-            saved_samples += length as u64;
         }
 
         let progress = Progress {
@@ -601,7 +606,10 @@ fn capture(
             *shown = progress;
         }
         if ended {
-            return (to_ms(saved_samples), true);
+            return Capture {
+                duration_ms: to_ms(visit.published_samples()),
+                storage_failed: false,
+            };
         }
         thread::sleep(TICK);
     }
@@ -660,6 +668,8 @@ mod tests {
 
     use super::*;
     use crate::private_files::WORK_FACTOR;
+    #[cfg(unix)]
+    use crate::saved_visits::{UnlockedVisit, VisitId};
 
     const PASSPHRASE: &str = "pretend hiccup diary";
     const RATE: u32 = 8000;
@@ -1331,6 +1341,114 @@ mod tests {
             panic!("{status:?}");
         };
         assert_eq!(saved.duration_ms, 5000);
+    }
+
+    /// Permissions that let files be created and renamed in a folder but not
+    /// let the folder be opened to sync it. `None` if this user bypasses them.
+    #[cfg(unix)]
+    fn unsyncable() -> Option<fs::Permissions> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let restricted = fs::Permissions::from_mode(0o300);
+        let probe = tempdir().unwrap();
+        fs::set_permissions(probe.path(), restricted.clone()).unwrap();
+        let bypassed = fs::File::open(probe.path()).is_ok();
+        fs::set_permissions(probe.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        if bypassed {
+            eprintln!("Skipping directory sync test because this user bypasses mode bits");
+        }
+        (!bypassed).then_some(restricted)
+    }
+
+    #[cfg(unix)]
+    fn survives_sync_failure(
+        rig: &Rig,
+        restricted: fs::Permissions,
+        event: impl FnOnce(),
+        segments: &[&[i16]],
+    ) {
+        let folder = rig.visits()[0].clone();
+        let permissions = fs::metadata(&folder).unwrap().permissions();
+        fs::set_permissions(&folder, restricted).unwrap();
+        event();
+        let status = rig.wait_until_ended();
+        fs::set_permissions(&folder, permissions).unwrap();
+
+        assert!(!rig.is_listening());
+        assert!(
+            folder.join("key.age").is_file(),
+            "published audio lost its key"
+        );
+        let Status::Interrupted {
+            reason: Interruption::Storage,
+            saved: Some(saved),
+        } = status
+        else {
+            panic!("{status:?}");
+        };
+        let sample_count = segments.iter().map(|s| s.len() as u64).sum::<u64>();
+        let duration_ms = sample_count * 1000 / u64::from(RATE);
+        assert_eq!(saved.duration_ms, duration_ms);
+
+        let opened = open_visit(&folder);
+        assert_eq!(opened.segments, segments);
+        let end = opened.end.unwrap();
+        assert_eq!(end["segments"], segments.len());
+        assert_eq!(end["durationMs"], duration_ms);
+        assert_eq!(end["interruption"], "storage");
+
+        let id = folder.file_name().unwrap().to_str().unwrap().to_string();
+        let id = VisitId::try_from(id).unwrap();
+        let visit = UnlockedVisit::unlock(rig.home.path(), &id, PASSPHRASE.into()).unwrap();
+        assert_eq!(visit.total_samples(), sample_count);
+        let mut position = 0;
+        for segment in segments {
+            assert_eq!(visit.read_from(position).as_deref(), Some(*segment));
+            position += segment.len() as u64;
+        }
+        let details = serde_json::to_value(visit.details()).unwrap();
+        assert_eq!(details["durationMs"], duration_ms);
+        assert_eq!(details["missingParts"], 0);
+        assert_eq!(details["mismatched"], false);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_published_segment_survives_directory_sync_failure() {
+        let Some(restricted) = unsyncable() else {
+            return;
+        };
+        let rig = Rig::recording();
+        let samples = speech(RATE as usize);
+        let event = || {
+            rig.hear(0, &samples);
+            rig.recorder.stop();
+        };
+        survives_sync_failure(&rig, restricted, event, &[&samples]);
+    }
+
+    #[cfg(unix)]
+    fn wait_for_first_saved_segment(rig: &Rig) {
+        let segment_ms = SEGMENT_SECONDS as u64 * 1000;
+        rig.wait_for(|status| matches!(status, Status::Recording(p) if p.elapsed_ms == segment_ms));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_later_published_segment_survives_directory_sync_failure() {
+        let Some(restricted) = unsyncable() else {
+            return;
+        };
+        let rig = Rig::recording();
+        let segment = SEGMENT_SECONDS * RATE as usize;
+        let unsaved_tail = 500;
+        let mut samples = speech(2 * segment + unsaved_tail);
+        samples[segment..].reverse();
+        rig.hear(0, &samples[..segment]);
+        wait_for_first_saved_segment(&rig);
+        let event = || rig.hear(500, &samples[segment..]);
+        let expected = [&samples[..segment], &samples[segment..2 * segment]];
+        survives_sync_failure(&rig, restricted, event, &expected);
     }
 
     #[test]
