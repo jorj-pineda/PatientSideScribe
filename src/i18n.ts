@@ -68,6 +68,7 @@ type RecordingMessages = {
   cancelStart: string;
   stop: string;
   stopFailed: string;
+  indicatorFailed: string;
   level: string;
   quiet: string;
   possibleGaps: string;
@@ -201,6 +202,8 @@ export const messages: Record<Language, Messages> = {
       stop: "Stop recording",
       stopFailed:
         "The app could not confirm that the recording stopped. Quit the app to turn off the microphone.",
+      indicatorFailed:
+        "The app could not show its icon in the menu bar or system tray. Return to this window to stop recording.",
       level: "Microphone level",
       quiet: "No sound for a few seconds. Check that the microphone is not muted or covered.",
       possibleGaps: "The computer was briefly too busy. A moment of audio may be missing.",
@@ -417,6 +420,8 @@ export const messages: Record<Language, Messages> = {
       stop: "Detener grabación",
       stopFailed:
         "La aplicación no pudo confirmar que la grabación se detuvo. Cierre la aplicación para apagar el micrófono.",
+      indicatorFailed:
+        "La aplicación no pudo mostrar su icono en la barra de menús ni en la bandeja del sistema. Vuelva a esta ventana para detener la grabación.",
       level: "Nivel del micrófono",
       quiet:
         "No se oye nada desde hace unos segundos. Revise que el micrófono no esté silenciado ni tapado.",
