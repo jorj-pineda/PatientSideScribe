@@ -1,6 +1,6 @@
 # Patient Side Scribe development roadmap
 
-**Current phase: 0.** The first usable milestone is a visit patients can record
+**Current phase: 1.** Some Phase 0 work remains open. The first usable milestone is a visit patients can record
 with consent, transcribe offline, and replay by timestamp. Summaries come later.
 
 Develop macOS and Windows alongside Android and iPhone. Test each milestone on
@@ -30,8 +30,9 @@ in both languages. Keep the app free with optional donations and GitHub Sponsors
       Keep microphone, storage, and app lifecycle adapters platform-specific.
 - [ ] Launch a minimal build on each priority platform. Document available
       test devices, signing requirements, and gaps in hardware coverage.
-- [ ] Define a versioned visit folder with an opaque ID, consent metadata,
-      audio, timestamped transcript, and summary. Track which transcript
+- [x] Define a versioned visit folder with an opaque ID, consent metadata,
+      and audio.
+- [ ] Add the timestamped transcript and summary to the visit folder. Track which transcript
       produced each summary so edits or retries can't silently invalidate it.
 - [ ] Assign each visit to a profile from the start. Enable app-level encryption
       by default across visit files, temporary data, and the search index.
@@ -54,16 +55,20 @@ visit can be saved, reopened, and deleted offline without microphone access.
 
 ## Phase 1. Record and recover a visit
 
-- [x] Preview the consent prompt in English and Spanish on macOS. Rust accepts
-      each prompt once and rejects missing, false, canceled, replaced, and reused
-      confirmations. The preview saves nothing and has no microphone code.
-- [ ] Ask for verbal consent from everyone present. Require a fresh confirmation
-      in the UI and enforce it in Rust before opening the microphone.
-- [ ] Store the confirmation time and prompt version with the recording.
-      Test refusal, stale confirmations, and denied microphone permission.
-- [ ] Save WAV audio incrementally with encryption enabled by default.
+- [x] Ask for verbal consent from everyone present. Require a fresh confirmation
+      in the UI and enforce it in Rust before opening the microphone. Rust
+      accepts each prompt once and rejects missing, false, canceled, replaced,
+      and reused confirmations.
+- [x] Store the confirmation time and prompt version with the recording.
+      Test refusal, stale confirmations, and denied microphone permission
+      with a synthetic source.
+- [x] Save WAV audio incrementally with encryption enabled by default.
       Display elapsed time, input activity, recording status, and an
-      accessible stop control. Provide playback.
+      accessible stop control.
+- [ ] Record with a real microphone on macOS and Windows. Check the permission
+      prompt, a refusal, sleep, screen lock, and a disconnected device.
+- [ ] Play recordings in the app. List and delete them there.
+- [ ] Show recording status and a stop control outside the app window.
 - [ ] Test disk exhaustion, device disconnection, crashes, and sleep. On phones,
       keep recording through screen lock and app switching. Provide persistent
       status and a stop control where supported. Test calls and route changes.

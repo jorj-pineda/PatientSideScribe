@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { syntheticVisit } from "../fixtures/synthetic-visit";
 import icon from "./assets/icon.svg";
-import { ConsentPreview } from "./ConsentPreview";
 import {
   type Language,
   languageNames,
@@ -9,15 +8,43 @@ import {
   messages,
   preferredLanguage,
 } from "./i18n";
+import { isActive, recordingStatus, type RecordingStatus } from "./recording";
+import { RecordingPanel } from "./RecordingPanel";
 import { type SampleCopy, SampleCopyPanel } from "./SampleCopyPanel";
+import { clock } from "./visit";
 
 export function App() {
   const [language, setLanguage] = useState(() => preferredLanguage(navigator.language));
   const [copy, setCopy] = useState<SampleCopy>({ status: "checking" });
+  const [recording, setRecording] = useState<RecordingStatus>({ phase: "idle" });
+  const active = isActive(recording);
 
   useEffect(() => {
     document.documentElement.lang = language;
   }, [language]);
+
+  // Show Stop immediately after Rust accepts Start. A failed status read
+  // must not leave capture running behind the idle screen.
+  useEffect(() => {
+    let disposed = false;
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        const status = await recordingStatus();
+        if (disposed) return;
+        setRecording(status);
+        if (!isActive(status)) return;
+      } catch {
+        // Keep Stop available and retry.
+      }
+      if (!disposed) timer = window.setTimeout(refresh, 200);
+    }
+    void refresh();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [active]);
 
   return (
     <>
@@ -29,8 +56,15 @@ export function App() {
         <LanguagePicker language={language} onChange={setLanguage} />
       </header>
       <main>
-        <ConsentPreview language={language} />
-        <VisitView copy={copy} language={language} onCopyChange={setCopy} />
+        <RecordingPanel
+          language={language}
+          recording={recording}
+          onStarted={() => setRecording({ phase: "starting" })}
+        />
+        {/* A dialog in the sample could cover the stop button. */}
+        {!active && (
+          <VisitView copy={copy} language={language} onCopyChange={setCopy} />
+        )}
       </main>
     </>
   );
@@ -126,9 +160,7 @@ function VisitView({
 }
 
 function Timestamp({ seconds }: { seconds: number }) {
-  const minutes = Math.floor(seconds / 60);
-  const remainder = String(seconds % 60).padStart(2, "0");
-  return <time dateTime={`PT${seconds}S`}>{`${minutes}:${remainder}`}</time>;
+  return <time dateTime={`PT${seconds}S`}>{clock(seconds)}</time>;
 }
 
 function formatDate(date: string, language: Language) {

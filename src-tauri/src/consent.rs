@@ -1,6 +1,6 @@
-//! One-use enforcement for the consent prompt. This build only previews the
-//! prompt. A confirmation returns a receipt to display and leaves nothing
-//! behind that could authorize a recording. Nothing here is saved.
+//! One-use enforcement for the consent prompt. Confirming a prompt uses it up
+//! and yields a receipt. `Microphone::open` needs a receipt, and nothing outside
+//! this module can make one, so no code can listen without a fresh confirmation.
 
 use std::{
     sync::{Mutex, MutexGuard, PoisonError},
@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 /// Identifies the wording in `src/i18n.ts`. Change both together.
-const PROMPT_VERSION: &str = "preview-1";
+const PROMPT_VERSION: &str = "recording-1";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,9 +27,7 @@ pub struct AttemptId(String);
 
 impl AttemptId {
     fn random() -> Result<Self, ConsentError> {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).map_err(|_| ConsentError::Unavailable)?;
-        Ok(Self(format!("{:032x}", u128::from_be_bytes(bytes))))
+        random_id().map(Self).map_err(|_| ConsentError::Unavailable)
     }
 }
 
@@ -48,12 +46,22 @@ pub struct Confirmation {
     acknowledged: bool,
 }
 
-/// Shows that the preview worked. No command accepts one.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PreviewReceipt {
+/// Proof that the patient just confirmed that everyone agreed. It is neither
+/// cloneable nor deserializable, so it covers one recording.
+#[derive(Debug)]
+pub struct ConsentReceipt {
     confirmed_at_unix_ms: u64,
     prompt_version: &'static str,
+}
+
+impl ConsentReceipt {
+    pub fn confirmed_at_unix_ms(&self) -> u64 {
+        self.confirmed_at_unix_ms
+    }
+
+    pub fn prompt_version(&self) -> &'static str {
+        self.prompt_version
+    }
 }
 
 /// Holds the only prompt that can still be confirmed. Each method takes the
@@ -79,7 +87,7 @@ impl ConsentGate {
 
     /// Uses up the pending attempt if this confirmation matches it. A rejected
     /// confirmation changes nothing.
-    pub fn confirm(&self, confirmation: &Confirmation) -> Result<PreviewReceipt, ConsentError> {
+    pub fn confirm(&self, confirmation: &Confirmation) -> Result<ConsentReceipt, ConsentError> {
         let mut pending = self.pending();
         let prompt = pending
             .as_ref()
@@ -91,7 +99,7 @@ impl ConsentGate {
         if !confirmation.acknowledged {
             return Err(ConsentError::NotAcknowledged);
         }
-        let receipt = PreviewReceipt {
+        let receipt = ConsentReceipt {
             confirmed_at_unix_ms: unix_ms()?,
             prompt_version: prompt.prompt_version,
         };
@@ -106,10 +114,22 @@ impl ConsentGate {
             .take_if(|prompt| prompt.attempt_id == *attempt_id);
     }
 
+    /// Forgets the pending attempt, whichever it is.
+    pub fn clear(&self) {
+        *self.pending() = None;
+    }
+
     fn pending(&self) -> MutexGuard<'_, Option<ConsentPrompt>> {
         // Every write replaces the whole value, so a panic cannot leave it half changed.
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// 128 random bits as lowercase hex.
+pub fn random_id() -> Result<String, getrandom::Error> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
 fn unix_ms() -> Result<u64, ConsentError> {
@@ -146,7 +166,7 @@ mod tests {
         let after = unix_ms()?;
 
         assert!((before..=after).contains(&receipt.confirmed_at_unix_ms));
-        assert_eq!(receipt.prompt_version, "preview-1");
+        assert_eq!(receipt.prompt_version, "recording-1");
         let replay = answer(&prompt, true);
         assert_eq!(rejection(&gate, &replay), Some(ConsentError::NotPending));
         Ok(())
@@ -180,12 +200,13 @@ mod tests {
     #[test]
     fn requires_an_explicit_acknowledgment_in_the_request() {
         let parse = |json| serde_json::from_str::<Confirmation>(json);
-        assert!(parse(r#"{"attemptId":"a","promptVersion":"preview-1"}"#).is_err());
+        assert!(parse(r#"{"attemptId":"a","promptVersion":"recording-1"}"#).is_err());
         assert!(
-            parse(r#"{"attemptId":"a","promptVersion":"preview-1","acknowledged":null}"#).is_err()
+            parse(r#"{"attemptId":"a","promptVersion":"recording-1","acknowledged":null}"#)
+                .is_err()
         );
         assert!(
-            parse(r#"{"attemptId":"a","promptVersion":"preview-1","acknowledged":true}"#).is_ok()
+            parse(r#"{"attemptId":"a","promptVersion":"recording-1","acknowledged":true}"#).is_ok()
         );
     }
 
@@ -197,7 +218,7 @@ mod tests {
         let mut other_attempt = answer(&prompt, true);
         other_attempt.attempt_id = AttemptId::random()?;
         let mut other_version = answer(&prompt, true);
-        other_version.prompt_version = "preview-0".into();
+        other_version.prompt_version = "preview-1".into();
 
         for confirmation in [other_attempt, other_version] {
             assert_eq!(
