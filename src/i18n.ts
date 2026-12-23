@@ -1,4 +1,4 @@
-import type { ConsentError } from "./consent";
+import type { ActiveStatus, Interruption, StartError } from "./recording";
 import type { CopyError } from "./sample-copy";
 
 export const languages = ["en", "es"] as const;
@@ -41,25 +41,44 @@ type CopyMessages = {
  * Identifies the prompt wording in both languages. Change it here and in
  * `src-tauri/src/consent.rs` whenever that wording changes.
  */
-export const consentPromptVersion = "preview-1";
+export const consentPromptVersion = "recording-1";
 
-type ConsentMessages = {
+type RecordingMessages = {
   heading: string;
   about: string;
   open: string;
+  openAnother: string;
   title: string;
-  previewTitle: string;
-  previewNotice: string;
+  notice: string;
+  passphraseHeading: string;
+  lossWarning: string;
+  askHeading: string;
   ask: string;
   suggestion: string;
   script: string;
   refusal: string;
   acknowledgment: string;
-  cancel: string;
-  confirm: string;
-  canceled: string;
-  confirmed: (time: string, promptVersion: string) => string;
-  errors: Record<ConsentError, string>;
+  decline: string;
+  start: string;
+  declined: string;
+  startErrors: Record<StartError, string>;
+  phases: Record<ActiveStatus["phase"], string>;
+  phaseNotes: Record<ActiveStatus["phase"], string>;
+  cancelStart: string;
+  stop: string;
+  stopFailed: string;
+  level: string;
+  quiet: string;
+  possibleGaps: string;
+  finishedTitle: string;
+  interruptedTitle: string;
+  nothingRecordedTitle: string;
+  interruptions: Record<Interruption, string>;
+  askAgain: string;
+  saved: (length: string) => string;
+  consentRecord: (time: string, promptVersion: string) => string;
+  folder: string;
+  noPlayback: string;
 };
 
 type Messages = {
@@ -74,7 +93,7 @@ type Messages = {
   speakers: { clinician: string; patient: string };
   showingBundled: string;
   showingCopy: string;
-  consent: ConsentMessages;
+  recording: RecordingMessages;
   copy: CopyMessages;
 };
 
@@ -83,7 +102,7 @@ export const messages: Record<Language, Messages> = {
     language: "Language",
     sampleTitle: "Synthetic sample",
     sampleNotice:
-      "The people, condition, and medicine in this visit are made up. This build cannot record.",
+      "The people, condition, and medicine in this visit are made up. It is not one of your recordings.",
     date: "Date",
     clinician: "Clinician",
     length: "Length",
@@ -92,35 +111,80 @@ export const messages: Record<Language, Messages> = {
     speakers: { clinician: "Clinician", patient: "Patient" },
     showingBundled: "You’re viewing the sample that comes with the app.",
     showingCopy: "You’re viewing the encrypted copy you reopened.",
-    consent: {
-      heading: "Asking to record",
+    recording: {
+      heading: "Record a visit",
       about:
-        "Preview the question the app will ask before every recording. The preview does not record, use the microphone, or save your answer.",
-      open: "Preview consent prompt",
-      title: "Ask everyone before you record",
-      previewTitle: "This is a preview",
-      previewNotice:
-        "No recording will start. The app will not use the microphone or save your consent. Answer as you would at a real visit.",
+        "The app asks for everyone’s permission before every recording. The recording stays on this computer in an encrypted folder.",
+      open: "Record a visit…",
+      openAnother: "Record another visit…",
+      title: "Before you record",
+      notice:
+        "The microphone is off. It turns on after you select “Start recording” and stays on until you stop.",
+      passphraseHeading: "1. Choose a passphrase",
+      lossWarning:
+        "You need this passphrase to open the recording. The app does not store it and cannot reset it.",
+      askHeading: "2. Ask everyone",
       ask: "Ask each person out loud, including your clinician. Include anyone on the phone or on video.",
       suggestion: "You could say:",
       script:
         "“I’d like to record this visit to help me remember it. Is that okay with everyone?”",
       refusal: "If anyone says no, or you are not sure, choose “Do not record.”",
       acknowledgment: "I asked everyone, and each person said yes.",
-      cancel: "Do not record",
-      confirm: "Confirm everyone agreed",
-      canceled:
-        "You closed the prompt without confirming consent. Nothing was recorded or saved.",
-      confirmed: (time, promptVersion) =>
-        `Preview confirmed on ${time}. Prompt version: ${promptVersion}. Nothing was recorded or saved. This confirmation cannot start a recording.`,
-      errors: {
+      decline: "Do not record",
+      start: "Start recording",
+      declined: "You chose not to record. Nothing was recorded or saved.",
+      startErrors: {
+        alreadyRecording: "A recording is already running.",
+        passphraseTooShort: "Use at least 12 characters for the passphrase.",
         notPending:
-          "That prompt is no longer active, so consent was not confirmed. Open the prompt again.",
+          "That prompt is no longer active, so no recording started. Open the prompt again.",
         notAcknowledged:
-          "You did not confirm that everyone agreed. Open the prompt again when you are ready.",
-        unavailable:
-          "Something went wrong, so consent was not confirmed. Open the prompt again.",
+          "You did not confirm that everyone agreed, so no recording started. Open the prompt again when you are ready.",
+        unavailable: "Something went wrong, so no recording started. Open the prompt again.",
       },
+      phases: { starting: "Starting…", recording: "Recording", stopping: "Saving…" },
+      phaseNotes: {
+        starting:
+          "The microphone may turn on now. Your computer may ask for permission.",
+        recording:
+          "The microphone is on. Closing or reloading this window ends the recording.",
+        stopping: "The microphone is off. The app is saving the last few seconds.",
+      },
+      cancelStart: "Cancel",
+      stop: "Stop recording",
+      stopFailed:
+        "The app could not confirm that the recording stopped. Quit the app to turn off the microphone.",
+      level: "Microphone level",
+      quiet: "No sound for a few seconds. Check that the microphone is not muted or covered.",
+      possibleGaps: "The computer was briefly too busy. A moment of audio may be missing.",
+      finishedTitle: "Recording saved",
+      interruptedTitle: "The recording was interrupted",
+      nothingRecordedTitle: "Nothing was recorded",
+      interruptions: {
+        permissionDenied:
+          "The app does not have permission to use the microphone. You can allow it in your computer’s privacy settings.",
+        noMicrophone:
+          "The app could not use a microphone. Check that one is connected and selected as the sound input.",
+        deviceLost: "The microphone was disconnected or its settings changed.",
+        inputGap:
+          "The microphone stopped sending audio. This happens when the computer sleeps. Anything said after that was not recorded.",
+        overloaded: "The computer could not save audio fast enough.",
+        storage:
+          "The app could not save to the visits folder. Check your free disk space and folder permissions.",
+        appClosed: "The app was closed.",
+        reloaded: "The window was reloaded.",
+        nothingRecorded: "You stopped before any audio was saved.",
+        unexpected:
+          "Something went wrong. Audio saved before that may still be in the visits folder.",
+      },
+      askAgain:
+        "Recording does not restart by itself. To record again, ask everyone again first.",
+      saved: (length) => `${length} of audio is saved and encrypted with your passphrase.`,
+      consentRecord: (time, promptVersion) =>
+        `You confirmed everyone’s permission on ${time}. Prompt version: ${promptVersion}.`,
+      folder: "Folder:",
+      noPlayback:
+        "The app cannot play or delete recordings yet. The README explains how to open and remove these files.",
     },
     copy: {
       heading: "Encrypted copy",
@@ -172,7 +236,7 @@ export const messages: Record<Language, Messages> = {
     language: "Idioma",
     sampleTitle: "Ejemplo ficticio",
     sampleNotice:
-      "Las personas, la enfermedad y el medicamento de esta consulta son inventados. Esta versión no puede grabar.",
+      "Las personas, la enfermedad y el medicamento de esta consulta son inventados. No es una de sus grabaciones.",
     date: "Fecha",
     clinician: "Profesional de salud",
     length: "Duración",
@@ -182,35 +246,85 @@ export const messages: Record<Language, Messages> = {
     speakers: { clinician: "Profesional de salud", patient: "Paciente" },
     showingBundled: "Está viendo el ejemplo que viene con la aplicación.",
     showingCopy: "Está viendo la copia cifrada que volvió a abrir.",
-    consent: {
-      heading: "Pedir permiso para grabar",
+    recording: {
+      heading: "Grabar una consulta",
       about:
-        "Vea la pregunta que la aplicación hará antes de cada grabación. La vista previa no graba, no usa el micrófono y no guarda su respuesta.",
-      open: "Ver la solicitud de consentimiento",
-      title: "Pregunte a todos antes de grabar",
-      previewTitle: "Esta es una vista previa",
-      previewNotice:
-        "No se iniciará ninguna grabación. La aplicación no usará el micrófono ni guardará su consentimiento. Responda como lo haría en una consulta real.",
+        "La aplicación pide el permiso de todos antes de cada grabación. La grabación se queda en esta computadora, en una carpeta cifrada.",
+      open: "Grabar una consulta…",
+      openAnother: "Grabar otra consulta…",
+      title: "Antes de grabar",
+      notice:
+        "El micrófono está apagado. Se enciende cuando usted elige «Iniciar grabación» y sigue encendido hasta que la detenga.",
+      passphraseHeading: "1. Elija una frase de contraseña",
+      lossWarning:
+        "Necesita esta frase de contraseña para abrir la grabación. La aplicación no la guarda ni puede restablecerla.",
+      askHeading: "2. Pregunte a todos",
       ask: "Pregunte en voz alta a cada persona, incluido su profesional de salud. Incluya a quienes participen por teléfono o por video.",
       suggestion: "Puede decir:",
       script:
         "«Me gustaría grabar esta consulta para recordarla mejor. ¿Están todos de acuerdo?»",
       refusal: "Si alguien dice que no, o si tiene dudas, elija «No grabar».",
       acknowledgment: "Pregunté a todos y cada persona dijo que sí.",
-      cancel: "No grabar",
-      confirm: "Confirmar que todos aceptaron",
-      canceled:
-        "Cerró la solicitud sin confirmar el consentimiento. No se grabó ni se guardó nada.",
-      confirmed: (time, promptVersion) =>
-        `Vista previa confirmada el ${time}. Versión de la solicitud: ${promptVersion}. No se grabó ni se guardó nada. Esta confirmación no puede iniciar una grabación.`,
-      errors: {
+      decline: "No grabar",
+      start: "Iniciar grabación",
+      declined: "Eligió no grabar. No se grabó ni se guardó nada.",
+      startErrors: {
+        alreadyRecording: "Ya hay una grabación en curso.",
+        passphraseTooShort: "Use al menos 12 caracteres en la frase de contraseña.",
         notPending:
-          "Esa solicitud ya no está activa, así que el consentimiento no se confirmó. Abra la solicitud de nuevo.",
+          "Esa solicitud ya no está activa, así que no se inició ninguna grabación. Abra la solicitud de nuevo.",
         notAcknowledged:
-          "No confirmó que todos aceptaron. Abra la solicitud de nuevo cuando quiera.",
+          "No confirmó que todos aceptaron, así que no se inició ninguna grabación. Abra la solicitud de nuevo cuando quiera.",
         unavailable:
-          "Algo salió mal, así que el consentimiento no se confirmó. Abra la solicitud de nuevo.",
+          "Algo salió mal, así que no se inició ninguna grabación. Abra la solicitud de nuevo.",
       },
+      phases: { starting: "Iniciando…", recording: "Grabando", stopping: "Guardando…" },
+      phaseNotes: {
+        starting:
+          "El micrófono puede activarse ahora. Es posible que su computadora le pida permiso.",
+        recording:
+          "El micrófono está encendido. Si cierra o recarga esta ventana, la grabación termina.",
+        stopping:
+          "El micrófono está apagado. La aplicación está guardando los últimos segundos.",
+      },
+      cancelStart: "Cancelar",
+      stop: "Detener grabación",
+      stopFailed:
+        "La aplicación no pudo confirmar que la grabación se detuvo. Cierre la aplicación para apagar el micrófono.",
+      level: "Nivel del micrófono",
+      quiet:
+        "No se oye nada desde hace unos segundos. Revise que el micrófono no esté silenciado ni tapado.",
+      possibleGaps:
+        "La computadora estuvo demasiado ocupada por un momento. Puede faltar un instante de audio.",
+      finishedTitle: "Grabación guardada",
+      interruptedTitle: "La grabación se interrumpió",
+      nothingRecordedTitle: "No se grabó nada",
+      interruptions: {
+        permissionDenied:
+          "La aplicación no tiene permiso para usar el micrófono. Puede permitirlo en los ajustes de privacidad de su computadora.",
+        noMicrophone:
+          "La aplicación no pudo usar un micrófono. Revise que haya uno conectado y elegido como entrada de sonido.",
+        deviceLost: "El micrófono se desconectó o cambió su configuración.",
+        inputGap:
+          "El micrófono dejó de enviar audio. Esto ocurre cuando la computadora entra en reposo. Lo que se dijo después no se grabó.",
+        overloaded: "La computadora no pudo guardar el audio con suficiente rapidez.",
+        storage:
+          "La aplicación no pudo guardar en la carpeta de consultas. Revise el espacio libre y los permisos de la carpeta.",
+        appClosed: "La aplicación se cerró.",
+        reloaded: "La ventana se recargó.",
+        nothingRecorded: "La detuvo antes de que se guardara audio.",
+        unexpected:
+          "Algo salió mal. El audio guardado antes puede seguir en la carpeta de consultas.",
+      },
+      askAgain:
+        "La grabación no se reanuda sola. Para grabar otra vez, primero pregunte de nuevo a todos.",
+      saved: (length) =>
+        `Se guardaron ${length} de audio, cifrados con su frase de contraseña.`,
+      consentRecord: (time, promptVersion) =>
+        `Confirmó el permiso de todos el ${time}. Versión de la solicitud: ${promptVersion}.`,
+      folder: "Carpeta:",
+      noPlayback:
+        "La aplicación todavía no puede reproducir ni eliminar grabaciones. El archivo README explica cómo abrir y quitar estos archivos.",
     },
     copy: {
       heading: "Copia cifrada",

@@ -1,0 +1,1146 @@
+//! The one recording lifecycle. A recording starts only by using up a consent
+//! prompt, and every way it can end closes the microphone for good. Nothing
+//! restarts capture without a new prompt.
+//!
+//! The audio callback only copies samples into a fixed buffer. A separate
+//! thread encrypts and saves them.
+
+use std::{
+    any::Any,
+    panic::{catch_unwind, AssertUnwindSafe},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
+    },
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
+
+use age::secrecy::SecretString;
+use rtrb::{Consumer, Producer, RingBuffer};
+use serde::Serialize;
+
+use crate::{
+    consent::{AttemptId, Confirmation, ConsentError, ConsentGate, ConsentPrompt, ConsentReceipt},
+    private_files::is_long_enough,
+    visit_folder::{Summary, VisitFolder},
+};
+
+/// Completed segments survive a crash. Queued samples may still be lost.
+const SEGMENT_SECONDS: usize = 5;
+/// About 21 seconds at 48 kHz, to ride out a slow disk.
+const BUFFER_SAMPLES: usize = 1 << 20;
+const TICK: Duration = Duration::from_millis(50);
+/// A longer pause between two buffers means audio was lost, usually to sleep.
+const GAP_LIMIT: Duration = Duration::from_secs(2);
+/// Longer than a slow microphone needs to deliver its first buffer.
+const STALL_LIMIT: Duration = Duration::from_secs(5);
+const QUIET_SECONDS: u64 = 3;
+/// About -60 dBFS. A working microphone in a quiet room is louder.
+const QUIET_PEAK: u16 = 33;
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Interruption {
+    PermissionDenied,
+    NoMicrophone,
+    DeviceLost,
+    InputGap,
+    /// The buffer filled up because saving fell too far behind.
+    Overloaded,
+    Storage,
+    AppClosed,
+    Reloaded,
+    /// The patient stopped before any audio was saved.
+    NothingRecorded,
+    Unexpected,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartError {
+    AlreadyRecording,
+    PassphraseTooShort,
+    #[serde(untagged)]
+    Consent(ConsentError),
+}
+
+impl From<ConsentError> for StartError {
+    fn from(error: ConsentError) -> Self {
+        Self::Consent(error)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "phase", rename_all = "camelCase")]
+pub enum Status {
+    Idle,
+    Starting,
+    Recording(Progress),
+    Stopping(Progress),
+    Finished {
+        saved: SavedVisit,
+    },
+    Interrupted {
+        reason: Interruption,
+        saved: Option<SavedVisit>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    elapsed_ms: u64,
+    /// Recent peak from 0 to 1.
+    level: f32,
+    /// No sound for a few seconds, as with a muted microphone.
+    quiet: bool,
+    possible_gaps: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedVisit {
+    folder: PathBuf,
+    confirmed_at_unix_ms: u64,
+    prompt_version: &'static str,
+    duration_ms: u64,
+    possible_gaps: u32,
+}
+
+/// Opens an audio source. The receipt is the only way in.
+pub trait Microphone: Send + Sync {
+    /// May wait for the operating system's permission prompt. Must give up
+    /// without listening once `sink.ended()`.
+    fn open(&self, consent: &ConsentReceipt, sink: Sink) -> Result<OpenInput, Interruption>;
+}
+
+/// Dropping this closes the microphone.
+pub type OpenStream = Box<dyn Any + Send>;
+
+pub struct OpenInput {
+    pub sample_rate: u32,
+    pub stream: OpenStream,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Ending {
+    Stopped,
+    Interrupted(Interruption),
+}
+
+/// Written from the audio thread, so nothing here waits for other work.
+#[derive(Default)]
+pub struct Signals {
+    /// Only the first ending counts.
+    ending: OnceLock<Ending>,
+    possible_gaps: AtomicU32,
+}
+
+impl Signals {
+    pub fn interrupt(&self, reason: Interruption) {
+        self.end(Ending::Interrupted(reason));
+    }
+
+    pub fn add_possible_gap(&self) {
+        self.possible_gaps.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn end(&self, ending: Ending) {
+        let _ = self.ending.set(ending);
+    }
+
+    pub fn ended(&self) -> bool {
+        self.ending.get().is_some()
+    }
+}
+
+/// Where the audio callback puts samples. Discards everything once the
+/// recording has ended for any reason.
+pub struct Sink {
+    samples: Producer<i16>,
+    signals: Arc<Signals>,
+    last_input: Option<SystemTime>,
+}
+
+impl Sink {
+    pub fn signals(&self) -> Arc<Signals> {
+        self.signals.clone()
+    }
+
+    pub fn ended(&self) -> bool {
+        self.signals.ended()
+    }
+
+    /// `at` comes from the wall clock because other clocks can stop in sleep.
+    pub fn push(&mut self, at: SystemTime, samples: impl ExactSizeIterator<Item = i16>) {
+        if self.ended() {
+            return;
+        }
+        let previous = self.last_input.replace(at);
+        let pause = previous.and_then(|previous| at.duration_since(previous).ok());
+        if pause.is_some_and(|pause| pause > GAP_LIMIT) {
+            self.signals.interrupt(Interruption::InputGap);
+            return;
+        }
+        match self.samples.write_chunk_uninit(samples.len()) {
+            Ok(chunk) => {
+                chunk.fill_from_iter(samples);
+            }
+            Err(_) => self.signals.interrupt(Interruption::Overloaded),
+        }
+    }
+}
+
+struct Session {
+    status: Status,
+    signals: Arc<Signals>,
+    stream: Option<OpenStream>,
+}
+
+impl Session {
+    fn is_active(&self) -> bool {
+        matches!(
+            self.status,
+            Status::Starting | Status::Recording(_) | Status::Stopping(_)
+        )
+    }
+
+    /// Returns the microphone so the caller can close it after unlocking.
+    #[must_use]
+    fn wind_down(&mut self) -> Option<OpenStream> {
+        match self.status {
+            Status::Starting => self.status = Status::Stopping(Progress::default()),
+            Status::Recording(progress) => self.status = Status::Stopping(progress),
+            _ => {}
+        }
+        self.stream.take()
+    }
+}
+
+struct Shared {
+    session: Mutex<Session>,
+    changed: Condvar,
+}
+
+impl Shared {
+    fn session(&self) -> MutexGuard<'_, Session> {
+        self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn end(&self, ending: Ending) {
+        let session = self.session();
+        if session.is_active() {
+            session.signals.end(ending);
+        }
+        drop(session);
+        self.close_if_ended();
+    }
+
+    /// The audio thread can only signal that the recording ended, so whoever
+    /// notices first closes the microphone.
+    fn close_if_ended(&self) {
+        let mut session = self.session();
+        if session.signals.ended() {
+            let stream = session.wind_down();
+            drop(session);
+            drop(stream);
+        }
+    }
+}
+
+pub struct Recorder {
+    gate: ConsentGate,
+    microphone: Arc<dyn Microphone>,
+    shared: Arc<Shared>,
+}
+
+impl Recorder {
+    pub fn new(microphone: impl Microphone + 'static) -> Self {
+        Self {
+            gate: ConsentGate::default(),
+            microphone: Arc::new(microphone),
+            shared: Arc::new(Shared {
+                session: Mutex::new(Session {
+                    status: Status::Idle,
+                    signals: Arc::default(),
+                    stream: None,
+                }),
+                changed: Condvar::new(),
+            }),
+        }
+    }
+
+    pub fn begin_consent(&self) -> Result<ConsentPrompt, StartError> {
+        let session = self.shared.session();
+        if session.is_active() {
+            return Err(StartError::AlreadyRecording);
+        }
+        Ok(self.gate.begin()?)
+    }
+
+    pub fn cancel_consent(&self, attempt_id: &AttemptId) {
+        self.gate.cancel(attempt_id);
+    }
+
+    /// Uses up the prompt and returns at once. A passphrase that is too short
+    /// leaves the prompt valid.
+    pub fn start(
+        &self,
+        home: PathBuf,
+        confirmation: &Confirmation,
+        passphrase: SecretString,
+    ) -> Result<(), StartError> {
+        // Held to the end, so a second start sees this one.
+        let mut session = self.shared.session();
+        if session.is_active() {
+            return Err(StartError::AlreadyRecording);
+        }
+        if !is_long_enough(&passphrase) {
+            return Err(StartError::PassphraseTooShort);
+        }
+        let consent = self.gate.confirm(confirmation)?;
+
+        let signals = Arc::<Signals>::default();
+        *session = Session {
+            status: Status::Starting,
+            signals: signals.clone(),
+            stream: None,
+        };
+        let shared = self.shared.clone();
+        let microphone = self.microphone.clone();
+        let spawned = thread::Builder::new()
+            .name("recording".into())
+            .spawn(move || {
+                let work = || record(&shared, &signals, &*microphone, &consent, home, passphrase);
+                let status = catch_unwind(AssertUnwindSafe(work)).unwrap_or(Status::Interrupted {
+                    reason: Interruption::Unexpected,
+                    saved: None,
+                });
+                let mut session = shared.session();
+                let stream = session.wind_down();
+                session.status = status;
+                drop(session);
+                drop(stream);
+                shared.changed.notify_all();
+            });
+        if spawned.is_err() {
+            session.status = Status::Interrupted {
+                reason: Interruption::Unexpected,
+                saved: None,
+            };
+        }
+        Ok(())
+    }
+
+    /// Closes the microphone before returning. Saving finishes in the background.
+    pub fn stop(&self) {
+        self.shared.end(Ending::Stopped);
+    }
+
+    /// Like `stop`, but for endings the patient did not ask for. Also cancels an
+    /// open prompt.
+    pub fn interrupt(&self, reason: Interruption) {
+        self.gate.clear();
+        self.shared.end(Ending::Interrupted(reason));
+    }
+
+    /// Interrupts, then waits a limited time for the last audio to be saved.
+    pub fn shut_down(&self) {
+        self.interrupt(Interruption::AppClosed);
+        let _ = self.shared.changed.wait_timeout_while(
+            self.shared.session(),
+            SHUTDOWN_LIMIT,
+            |session| session.is_active(),
+        );
+    }
+
+    pub fn status(&self) -> Status {
+        // The recording may have ended while its thread is busy saving.
+        self.shared.close_if_ended();
+        self.shared.session().status.clone()
+    }
+}
+
+/// Runs one recording from start to end on its own thread.
+fn record(
+    shared: &Shared,
+    signals: &Arc<Signals>,
+    microphone: &dyn Microphone,
+    consent: &ConsentReceipt,
+    home: PathBuf,
+    passphrase: SecretString,
+) -> Status {
+    let failed = |reason| Status::Interrupted {
+        reason,
+        saved: None,
+    };
+    let Ok(mut visit) = VisitFolder::create(&home, passphrase, consent) else {
+        return failed(Interruption::Storage);
+    };
+
+    let (samples, buffer) = RingBuffer::new(BUFFER_SAMPLES);
+    let sink = Sink {
+        samples,
+        signals: signals.clone(),
+        last_input: None,
+    };
+    let mut duration_ms = 0;
+    let mut all_saved = true;
+    if !signals.ended() {
+        match microphone.open(consent, sink) {
+            Ok(input) => {
+                (duration_ms, all_saved) = capture(shared, signals, input, buffer, &mut visit);
+            }
+            Err(reason) => signals.interrupt(reason),
+        }
+    }
+
+    let interruption = match signals.ending.get() {
+        // Saving can still fail after the patient stops.
+        _ if !all_saved => Some(Interruption::Storage),
+        Some(Ending::Stopped) => None,
+        Some(Ending::Interrupted(reason)) => Some(*reason),
+        None => Some(Interruption::Unexpected),
+    };
+    if !visit.has_audio() {
+        visit.discard();
+        return failed(interruption.unwrap_or(Interruption::NothingRecorded));
+    }
+
+    let possible_gaps = signals.possible_gaps.load(Ordering::Relaxed);
+    let finished = visit.finish(&Summary {
+        interruption,
+        duration_ms,
+        possible_gaps,
+    });
+    let saved = SavedVisit {
+        folder: visit.path().to_path_buf(),
+        confirmed_at_unix_ms: consent.confirmed_at_unix_ms(),
+        prompt_version: consent.prompt_version(),
+        duration_ms,
+        possible_gaps,
+    };
+    match interruption.or(finished.err().map(|_| Interruption::Storage)) {
+        None => Status::Finished { saved },
+        Some(reason) => Status::Interrupted {
+            reason,
+            saved: Some(saved),
+        },
+    }
+}
+
+/// Saves audio until the recording ends. Returns the length of the saved audio
+/// in milliseconds, and whether that is all of it.
+fn capture(
+    shared: &Shared,
+    signals: &Signals,
+    input: OpenInput,
+    mut buffer: Consumer<i16>,
+    visit: &mut VisitFolder,
+) -> (u64, bool) {
+    let sample_rate = input.sample_rate;
+    let segment_samples = SEGMENT_SECONDS * sample_rate as usize;
+    {
+        let mut session = shared.session();
+        session.stream = Some(input.stream);
+        // A stop during startup has already moved the status on.
+        if session.status == Status::Starting {
+            session.status = Status::Recording(Progress::default());
+        }
+    }
+
+    let to_ms = |samples: u64| samples * 1000 / u64::from(sample_rate);
+    let mut pending = Vec::with_capacity(segment_samples * 2);
+    let mut meter = Meter::default();
+    let mut saved_samples = 0;
+    let mut last_input = Instant::now();
+    loop {
+        // Checked before emptying the buffer, so nothing captured before the end is missed.
+        let ended = signals.ended();
+        shared.close_if_ended();
+        let received = drain(&mut buffer, &mut pending);
+        if received > 0 {
+            last_input = Instant::now();
+            meter.add(&pending[pending.len() - received..]);
+        } else if last_input.elapsed() > STALL_LIMIT {
+            shared.end(Ending::Interrupted(Interruption::InputGap));
+        }
+
+        while pending.len() >= segment_samples || (ended && !pending.is_empty()) {
+            let length = pending.len().min(segment_samples);
+            if visit
+                .write_segment(sample_rate, &pending[..length])
+                .is_err()
+            {
+                shared.end(Ending::Interrupted(Interruption::Storage));
+                return (to_ms(saved_samples), false);
+            }
+            pending.drain(..length);
+            saved_samples += length as u64;
+        }
+
+        let progress = Progress {
+            elapsed_ms: to_ms(meter.samples),
+            level: meter.level,
+            quiet: meter.quiet_samples > QUIET_SECONDS * u64::from(sample_rate),
+            possible_gaps: signals.possible_gaps.load(Ordering::Relaxed),
+        };
+        if let Status::Recording(shown) | Status::Stopping(shown) = &mut shared.session().status {
+            *shown = progress;
+        }
+        if ended {
+            return (to_ms(saved_samples), true);
+        }
+        thread::sleep(TICK);
+    }
+}
+
+fn drain(buffer: &mut Consumer<i16>, pending: &mut Vec<i16>) -> usize {
+    let available = buffer.slots();
+    let Ok(chunk) = buffer.read_chunk(available) else {
+        return 0;
+    };
+    let (first, second) = chunk.as_slices();
+    pending.extend_from_slice(first);
+    pending.extend_from_slice(second);
+    chunk.commit_all();
+    available
+}
+
+#[derive(Default)]
+struct Meter {
+    samples: u64,
+    quiet_samples: u64,
+    level: f32,
+}
+
+impl Meter {
+    fn add(&mut self, samples: &[i16]) {
+        let count = samples.len() as u64;
+        let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        self.samples += count;
+        self.quiet_samples = if peak < QUIET_PEAK {
+            self.quiet_samples + count
+        } else {
+            0
+        };
+        // Falls slowly so that short sounds stay visible between updates.
+        self.level = (f32::from(peak) / 32768.0).max(self.level * 0.8);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs,
+        path::Path,
+        sync::{
+            atomic::{AtomicBool, AtomicUsize},
+            Barrier,
+        },
+        time::UNIX_EPOCH,
+    };
+
+    use age::{pq, scrypt};
+    use serde_json::{json, Value};
+    use tempfile::{tempdir, TempDir};
+
+    use super::*;
+    use crate::private_files::WORK_FACTOR;
+
+    const PASSPHRASE: &str = "pretend hiccup diary";
+    const RATE: u32 = 8000;
+
+    /// Stands in for a microphone. The test decides when audio arrives.
+    #[derive(Clone, Default)]
+    struct FakeMicrophone(Arc<FakeState>);
+
+    #[derive(Default)]
+    struct FakeState {
+        opened: AtomicUsize,
+        listening: Arc<AtomicBool>,
+        refusal: Option<Interruption>,
+        /// Holds `open` back, like an unanswered permission prompt.
+        prompt_unanswered: AtomicBool,
+        sink: Mutex<Option<Sink>>,
+    }
+
+    struct Listening(Arc<AtomicBool>);
+
+    impl Drop for Listening {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+
+    impl Microphone for FakeMicrophone {
+        fn open(&self, _: &ConsentReceipt, sink: Sink) -> Result<OpenInput, Interruption> {
+            while self.0.prompt_unanswered.load(Ordering::SeqCst) {
+                if sink.ended() {
+                    return Err(Interruption::PermissionDenied);
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            self.0.opened.fetch_add(1, Ordering::SeqCst);
+            if let Some(refusal) = self.0.refusal {
+                return Err(refusal);
+            }
+            *self.0.sink.lock().unwrap() = Some(sink);
+            self.0.listening.store(true, Ordering::SeqCst);
+            Ok(OpenInput {
+                sample_rate: RATE,
+                stream: Box::new(Listening(self.0.listening.clone())),
+            })
+        }
+    }
+
+    struct Rig {
+        home: TempDir,
+        microphone: FakeMicrophone,
+        recorder: Recorder,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            Self::with(FakeState::default())
+        }
+
+        fn with(state: FakeState) -> Self {
+            let microphone = FakeMicrophone(Arc::new(state));
+            Self {
+                home: tempdir().unwrap(),
+                recorder: Recorder::new(microphone.clone()),
+                microphone,
+            }
+        }
+
+        fn recording() -> Self {
+            let rig = Self::new();
+            rig.start(&rig.answer(true)).unwrap();
+            rig.wait_for(|status| matches!(status, Status::Recording(_)));
+            rig
+        }
+
+        fn answer(&self, acknowledged: bool) -> Confirmation {
+            answer(&self.recorder.begin_consent().unwrap(), acknowledged)
+        }
+
+        fn start(&self, confirmation: &Confirmation) -> Result<(), StartError> {
+            let home = self.home.path().to_path_buf();
+            self.recorder.start(home, confirmation, PASSPHRASE.into())
+        }
+
+        fn wait_for(&self, expected: impl Fn(&Status) -> bool) -> Status {
+            let start = Instant::now();
+            loop {
+                let status = self.recorder.status();
+                if expected(&status) {
+                    return status;
+                }
+                assert!(start.elapsed() < Duration::from_secs(30), "{status:?}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn wait_until_ended(&self) -> Status {
+            self.wait_for(|status| {
+                matches!(status, Status::Finished { .. } | Status::Interrupted { .. })
+            })
+        }
+
+        fn hear(&self, at_ms: u64, samples: &[i16]) {
+            self.microphone
+                .0
+                .sink
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .push(
+                    UNIX_EPOCH + Duration::from_millis(at_ms),
+                    samples.iter().copied(),
+                );
+        }
+
+        fn signals(&self) -> Arc<Signals> {
+            self.microphone
+                .0
+                .sink
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .signals()
+        }
+
+        fn is_listening(&self) -> bool {
+            self.microphone.0.listening.load(Ordering::SeqCst)
+        }
+
+        fn times_opened(&self) -> usize {
+            self.microphone.0.opened.load(Ordering::SeqCst)
+        }
+
+        /// Every visit folder. Empty if none were made.
+        fn visits(&self) -> Vec<PathBuf> {
+            fs::read_dir(self.home.path().join("Patient Side Scribe/visits"))
+                .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+                .unwrap_or_default()
+        }
+    }
+
+    /// Goes through JSON, as the interface does.
+    fn answer(prompt: &ConsentPrompt, acknowledged: bool) -> Confirmation {
+        let mut request = serde_json::to_value(prompt).unwrap();
+        request["acknowledged"] = acknowledged.into();
+        serde_json::from_value(request).unwrap()
+    }
+
+    /// Quiet enough to tell apart, loud enough to count as sound.
+    fn speech(samples: usize) -> Vec<i16> {
+        (0..samples).map(|n| (n % 2000) as i16 - 1000).collect()
+    }
+
+    /// Reads a visit with only the passphrase and the files, as a patient would.
+    struct OpenedVisit {
+        visit: Value,
+        end: Option<Value>,
+        segments: Vec<Vec<i16>>,
+    }
+
+    fn open_visit(folder: &Path) -> OpenedVisit {
+        let mut passphrase = scrypt::Identity::new(PASSPHRASE.into());
+        passphrase.set_max_work_factor(WORK_FACTOR);
+        let key = fs::read(folder.join("key.age")).unwrap();
+        let key = String::from_utf8(age::decrypt(&passphrase, &key).unwrap()).unwrap();
+        let identity: pq::Identity = key
+            .lines()
+            .find(|line| !line.starts_with('#'))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let open = |path: PathBuf| age::decrypt(&identity, &fs::read(path).unwrap()).unwrap();
+
+        let mut names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let audio: Vec<_> = names.iter().filter(|n| n.starts_with("audio-")).collect();
+        for (index, name) in audio.iter().enumerate() {
+            assert_eq!(**name, format!("audio-{:06}.wav.age", index + 1));
+        }
+        let end = names.contains(&"end.age".to_string());
+        assert_eq!(names.len(), audio.len() + 2 + usize::from(end), "{names:?}");
+
+        OpenedVisit {
+            visit: serde_json::from_slice(&open(folder.join("visit.age"))).unwrap(),
+            end: end.then(|| serde_json::from_slice(&open(folder.join("end.age"))).unwrap()),
+            segments: audio
+                .iter()
+                .map(|name| {
+                    let wav = open(folder.join(name));
+                    let reader = hound::WavReader::new(wav.as_slice()).unwrap();
+                    let spec = reader.spec();
+                    assert_eq!((spec.channels, spec.sample_rate), (1, RATE));
+                    reader.into_samples().map(Result::unwrap).collect()
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn records_a_visit_that_the_passphrase_can_open() {
+        let rig = Rig::new();
+        assert_eq!(rig.recorder.status(), Status::Idle);
+        let confirmation = rig.answer(true);
+        let before = unix_ms();
+        rig.start(&confirmation).unwrap();
+        let after = unix_ms();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        assert!(rig.is_listening());
+
+        // 12 seconds, delivered in half-second buffers.
+        let audio = speech(12 * RATE as usize);
+        for (index, buffer) in audio.chunks(RATE as usize / 2).enumerate() {
+            rig.hear(index as u64 * 500, buffer);
+        }
+        let status =
+            rig.wait_for(|status| matches!(status, Status::Recording(p) if p.elapsed_ms == 12_000));
+        let Status::Recording(progress) = status else {
+            unreachable!()
+        };
+        assert!(progress.level > 0.0 && !progress.quiet);
+
+        rig.recorder.stop();
+        assert!(!rig.is_listening());
+        rig.hear(12_000, &speech(100));
+        let Status::Finished { saved } = rig.wait_until_ended() else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert_eq!(rig.visits(), std::slice::from_ref(&saved.folder));
+        assert_eq!((saved.duration_ms, saved.possible_gaps), (12_000, 0));
+        assert_eq!(saved.prompt_version, "recording-1");
+        assert!((before..=after).contains(&saved.confirmed_at_unix_ms));
+
+        let id = saved.folder.file_name().unwrap().to_str().unwrap();
+        assert!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        let opened = open_visit(&saved.folder);
+        assert_eq!(
+            opened.visit,
+            json!({
+                "format": "patient-side-scribe-visit",
+                "version": 1,
+                "profileId": "0f6d1b52-93c7-4d0e-8a41-5e7c2f9b6d38",
+                "visitId": id,
+                "consent": {
+                    "confirmedAtUnixMs": saved.confirmed_at_unix_ms,
+                    "promptVersion": "recording-1",
+                },
+            })
+        );
+        assert_eq!(
+            opened.end,
+            Some(json!({
+                "format": "patient-side-scribe-recording-end",
+                "version": 1,
+                "visitId": id,
+                "segments": 3,
+                "interruption": null,
+                "durationMs": 12_000,
+                "possibleGaps": 0,
+            }))
+        );
+        let lengths: Vec<_> = opened.segments.iter().map(Vec::len).collect();
+        assert_eq!(lengths, [40_000, 40_000, 16_000]);
+        assert_eq!(opened.segments.concat(), audio);
+    }
+
+    #[test]
+    fn writes_only_ciphertext_and_only_for_the_owner() {
+        let rig = Rig::recording();
+        rig.hear(0, &speech(6 * RATE as usize));
+        rig.recorder.stop();
+        rig.wait_until_ended();
+
+        let folder = &rig.visits()[0];
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let bytes = fs::read(&path).unwrap();
+            assert!(bytes.starts_with(b"age-encryption.org/v1\n"), "{path:?}");
+            let id = folder.file_name().unwrap().to_str().unwrap();
+            for secret in [
+                PASSPHRASE,
+                "AGE-SECRET-KEY",
+                "RIFF",
+                "WAVE",
+                "recording-1",
+                id,
+            ] {
+                let leaked = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
+                assert!(!leaked, "{secret} is readable in {path:?}");
+            }
+            #[cfg(unix)]
+            assert_eq!(mode(&path), 0o600);
+        }
+        #[cfg(unix)]
+        assert_eq!(mode(folder), 0o700);
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(path).unwrap().permissions()) & 0o777
+    }
+
+    #[test]
+    fn never_opens_the_microphone_without_fresh_consent() {
+        let rig = Rig::new();
+        let not_pending = Err(StartError::Consent(ConsentError::NotPending));
+
+        assert_eq!(
+            rig.start(&rig.answer(false)),
+            Err(StartError::Consent(ConsentError::NotAcknowledged))
+        );
+
+        let canceled = rig.recorder.begin_consent().unwrap();
+        let replaced = answer(&canceled, true);
+        let current = rig.recorder.begin_consent().unwrap();
+        assert_eq!(rig.start(&replaced), not_pending);
+        let id: AttemptId =
+            serde_json::from_value(serde_json::to_value(&current).unwrap()["attemptId"].clone())
+                .unwrap();
+        rig.recorder.cancel_consent(&id);
+        assert_eq!(rig.start(&answer(&current, true)), not_pending);
+
+        let before_reload = rig.answer(true);
+        rig.recorder.interrupt(Interruption::Reloaded);
+        assert_eq!(rig.start(&before_reload), not_pending);
+
+        assert_eq!(rig.recorder.status(), Status::Idle);
+        assert_eq!(rig.times_opened(), 0);
+        assert!(rig.visits().is_empty());
+    }
+
+    #[test]
+    fn one_confirmation_starts_one_recording() {
+        let rig = Rig::new();
+        let confirmation = rig.answer(true);
+        let barrier = Barrier::new(8);
+        let started = thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        rig.start(&confirmation).is_ok()
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|thread| thread.join().unwrap())
+                .filter(|started| *started)
+                .count()
+        });
+        assert_eq!(started, 1);
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        assert_eq!(rig.start(&confirmation), Err(StartError::AlreadyRecording));
+        assert_eq!(
+            rig.recorder.begin_consent().err(),
+            Some(StartError::AlreadyRecording)
+        );
+
+        rig.hear(0, &speech(100));
+        rig.recorder.stop();
+        rig.wait_until_ended();
+        assert_eq!(
+            rig.start(&confirmation),
+            Err(StartError::Consent(ConsentError::NotPending))
+        );
+        assert_eq!(rig.times_opened(), 1);
+    }
+
+    #[test]
+    fn a_short_passphrase_leaves_the_prompt_valid() {
+        let rig = Rig::new();
+        let confirmation = rig.answer(true);
+        let home = rig.home.path().to_path_buf();
+        assert_eq!(
+            rig.recorder
+                .start(home, &confirmation, "eleven char".into()),
+            Err(StartError::PassphraseTooShort)
+        );
+        assert_eq!(rig.times_opened(), 0);
+        rig.start(&confirmation).unwrap();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+    }
+
+    #[test]
+    fn a_refused_microphone_leaves_no_folder_behind() {
+        for refusal in [Interruption::PermissionDenied, Interruption::NoMicrophone] {
+            let rig = Rig::with(FakeState {
+                refusal: Some(refusal),
+                ..FakeState::default()
+            });
+            rig.start(&rig.answer(true)).unwrap();
+            assert_eq!(
+                rig.wait_until_ended(),
+                Status::Interrupted {
+                    reason: refusal,
+                    saved: None
+                }
+            );
+            assert!(rig.visits().is_empty());
+        }
+    }
+
+    #[test]
+    fn stopping_during_the_permission_prompt_opens_nothing() {
+        let rig = Rig::with(FakeState {
+            prompt_unanswered: true.into(),
+            ..FakeState::default()
+        });
+        rig.start(&rig.answer(true)).unwrap();
+        assert_eq!(rig.recorder.status(), Status::Starting);
+        rig.recorder.stop();
+        assert!(matches!(rig.recorder.status(), Status::Stopping(_)));
+        assert_eq!(
+            rig.wait_until_ended(),
+            Status::Interrupted {
+                reason: Interruption::NothingRecorded,
+                saved: None
+            }
+        );
+        assert_eq!(rig.times_opened(), 0);
+        assert!(rig.visits().is_empty());
+    }
+
+    /// Records one second, runs `event`, and checks that the audio before it
+    /// survives and nothing after it is captured.
+    fn interrupted_by(reason: Interruption, event: impl FnOnce(&Rig)) {
+        let rig = Rig::recording();
+        rig.hear(0, &speech(RATE as usize));
+        event(&rig);
+        let status = rig.wait_until_ended();
+        let Status::Interrupted {
+            reason: found,
+            saved: Some(saved),
+        } = status
+        else {
+            panic!("{status:?}");
+        };
+        assert_eq!(found, reason);
+        assert!(!rig.is_listening());
+
+        rig.hear(1000, &speech(100));
+        thread::sleep(TICK * 2);
+        assert_eq!(rig.times_opened(), 1);
+        assert!(matches!(rig.recorder.status(), Status::Interrupted { .. }));
+        let opened = open_visit(&saved.folder);
+        assert_eq!(opened.segments, [speech(RATE as usize)]);
+        assert_eq!(
+            opened.end.unwrap()["interruption"],
+            serde_json::to_value(reason).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_lost_device_ends_the_recording() {
+        interrupted_by(Interruption::DeviceLost, |rig| {
+            rig.signals().interrupt(Interruption::DeviceLost);
+        });
+    }
+
+    #[test]
+    fn a_page_reload_ends_the_recording() {
+        interrupted_by(Interruption::Reloaded, |rig| {
+            rig.recorder.interrupt(Interruption::Reloaded);
+            assert!(!rig.is_listening());
+        });
+    }
+
+    #[test]
+    fn quitting_saves_the_last_audio_before_returning() {
+        interrupted_by(Interruption::AppClosed, |rig| {
+            rig.recorder.shut_down();
+            assert!(rig.visits()[0].join("end.age").exists());
+        });
+    }
+
+    #[test]
+    fn audio_after_sleep_is_not_joined_to_audio_before_it() {
+        interrupted_by(Interruption::InputGap, |rig| {
+            rig.hear(60_000, &speech(500));
+        });
+    }
+
+    #[test]
+    fn a_microphone_that_goes_silent_ends_the_recording() {
+        interrupted_by(Interruption::InputGap, |_| {});
+    }
+
+    #[test]
+    fn a_full_buffer_ends_the_recording() {
+        interrupted_by(Interruption::Overloaded, |rig| {
+            rig.hear(500, &vec![0; BUFFER_SAMPLES + 1]);
+        });
+    }
+
+    #[test]
+    fn a_folder_that_disappears_ends_the_recording() {
+        let rig = Rig::recording();
+        fs::remove_dir_all(&rig.visits()[0]).unwrap();
+        rig.hear(0, &speech(6 * RATE as usize));
+        assert_eq!(
+            rig.wait_until_ended(),
+            Status::Interrupted {
+                reason: Interruption::Storage,
+                saved: None
+            }
+        );
+        assert!(!rig.is_listening());
+    }
+
+    #[test]
+    fn a_failed_save_after_stopping_is_not_reported_as_finished() {
+        let rig = Rig::recording();
+        rig.hear(0, &speech(7 * RATE as usize));
+        let folder = rig.visits()[0].clone();
+        rig.wait_for(|_| folder.join("audio-000001.wav.age").exists());
+        // Blocks the next segment.
+        fs::create_dir(folder.join("audio-000002.wav.age.partial")).unwrap();
+        rig.recorder.stop();
+        let status = rig.wait_until_ended();
+        let Status::Interrupted {
+            reason: Interruption::Storage,
+            saved: Some(saved),
+        } = status
+        else {
+            panic!("{status:?}");
+        };
+        assert_eq!(saved.duration_ms, 5000);
+    }
+
+    #[test]
+    fn completed_segments_open_without_an_end_record() {
+        let rig = Rig::recording();
+        rig.hear(0, &speech(7 * RATE as usize));
+        let first = rig.visits()[0].join("audio-000001.wav.age");
+        rig.wait_for(|_| first.exists());
+
+        // The files as a crash would leave them.
+        let opened = open_visit(&rig.visits()[0]);
+        assert_eq!(opened.end, None);
+        assert_eq!(opened.segments, [&speech(7 * RATE as usize)[..40_000]]);
+        rig.recorder.stop();
+    }
+
+    #[test]
+    fn reports_silence_and_possible_gaps_while_recording() {
+        let rig = Rig::recording();
+        rig.hear(0, &vec![0; 4 * RATE as usize]);
+        rig.signals().add_possible_gap();
+        rig.wait_for(
+            |status| matches!(status, Status::Recording(p) if p.quiet && p.possible_gaps == 1),
+        );
+        rig.hear(100, &speech(RATE as usize));
+        rig.wait_for(|status| matches!(status, Status::Recording(p) if !p.quiet));
+        rig.recorder.stop();
+        let Status::Finished { saved } = rig.wait_until_ended() else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert_eq!(saved.possible_gaps, 1);
+        assert_eq!(open_visit(&saved.folder).end.unwrap()["possibleGaps"], 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_linked_visits_folder_before_opening_the_microphone() {
+        let rig = Rig::new();
+        let elsewhere = tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            elsewhere.path(),
+            rig.home.path().join("Patient Side Scribe"),
+        )
+        .unwrap();
+        rig.start(&rig.answer(true)).unwrap();
+        assert_eq!(
+            rig.wait_until_ended(),
+            Status::Interrupted {
+                reason: Interruption::Storage,
+                saved: None
+            }
+        );
+        assert_eq!(rig.times_opened(), 0);
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    }
+
+    fn unix_ms() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    }
+}

@@ -4,10 +4,11 @@ Patient Side Scribe is a free, open-source app for patients who want to remember
 what happened at a medical appointment. The goal is to let you look up a follow-up
 task and replay the moment it came up.
 
-**Status: design and setup, Phase 0.** The desktop preview shows one fictional
-visit in English and Spanish. It can save, reopen, and delete one encrypted copy
-of that visit. It also previews the consent prompt. It cannot record, play audio,
-or save real visits.
+**Status: early development, Phase 1.** The desktop app can record a visit in
+English or Spanish after you confirm that everyone agreed. It saves the audio in
+an encrypted folder. It cannot play, list, or delete recordings yet, and it does
+not transcribe. It also shows one fictional visit. Recording has been tested only
+with synthetic audio, so do not rely on it for a real appointment.
 We're targeting macOS, Windows, Android, and iPhone. Release dates and device requirements are open.
 The first release will support one patient profile, with the interface,
 consent prompts, and transcription available in English and Spanish.
@@ -20,19 +21,78 @@ Install Node.js 22.12 or newer, stable Rust, and the
 From the PatientSideScribe repository root, run `npm ci` and then `npm run dev`.
 Use the language control to review the sample in English and Spanish.
 
-## Try the consent preview
+## Record a visit
 
-1. Select **Preview consent prompt**. The prompt tells you to ask everyone out
-   loud, including your clinician, and suggests what to say.
-2. Check the box and select **Confirm everyone agreed**. To refuse, select
-   **Do not record** or press Escape.
-3. Open the prompt again. The box is empty every time.
+1. Select **Record a visit…** and type a passphrase of at least 12 characters
+   twice. Keep it to open the recording. The app does not store
+   it and has no recovery method yet.
+2. Ask everyone out loud, including your clinician. Check the box and select
+   **Start recording**. To refuse, select **Do not record** or press Escape.
+3. The first time, macOS asks whether the app may use the microphone.
+4. While recording, the app shows the elapsed time, the microphone level, and a
+   **Stop recording** button. It warns you if it hears nothing for a few seconds.
+5. Select **Stop recording**. The app shows the folder with your recording.
 
-The preview does not record, use the microphone, or save your answer. Rust accepts
-each prompt once and rejects canceled, replaced, and reused prompts. A successful
-preview shows the time and prompt version until you open the prompt again or quit.
-It cannot authorize a recording. The planned recorder still has to be connected
-to this check. The wording has not had external review.
+Rust opens the microphone only after it uses up your confirmation, and each
+confirmation works once. The prompt wording has not had external review.
+
+The recording ends if you close or reload the window, quit, lose the microphone,
+run out of disk space, or put the computer to sleep. A clock that jumps forward by
+more than two seconds also ends it. The app keeps the audio saved so far and shows
+the reason if it is still open. It never restarts by itself. You have to ask
+everyone again. A crash can lose the current five-second segment and any
+audio still waiting to be written.
+
+### Find and open your recordings
+
+Each recording is a folder with a random name under
+`Patient Side Scribe/visits` in your home folder.
+
+| File | Contents |
+|---|---|
+| `key.age` | The key for this recording, locked with your passphrase |
+| `visit.age` | Profile ID, visit ID, consent time, and prompt version |
+| `audio-000001.wav.age`, … | Up to five seconds of audio each, in order |
+| `end.age` | How the recording ended and its length. Missing after a crash |
+
+The app cannot play these files yet. You can open them with
+[age](https://github.com/FiloSottile/age) 1.3 or newer. On macOS with Homebrew,
+run `brew install age`. Then open Terminal in the recording's folder and run these
+commands. They ask for your passphrase once. This writes **unencrypted audio**
+to a new folder in your home directory. Backup software may copy those files.
+
+```bash
+(
+set -e
+umask 077
+KEY="$(age -d key.age)"
+age -d -i <(printf '%s\n' "$KEY") visit.age
+output="$(mktemp -d "$HOME/visit-audio.XXXXXX")"
+printf 'Audio folder: %s\n' "$output"
+for part in audio-*.wav.age; do
+  age -d -i <(printf '%s\n' "$KEY") -o "$output/${part%.age}" "$part"
+done
+)
+```
+
+The new WAV files are not encrypted. Anyone who can use your computer can play
+them, and a sync or backup service may copy them. Delete them when you are done.
+
+To remove a recording, move its folder to the Trash. Delete only that folder
+from the Trash when you are ready. Copies
+made by backup software stay. Losing `key.age` makes the whole recording
+unreadable, so keep the folder together if you move it.
+
+### Limits
+
+- Other people can see when you recorded and about how long from file dates,
+  names, and sizes. The contents are encrypted.
+- The app does not detect a renamed or removed audio file. Compare the files with
+  the count in `end.age`.
+- The app records the system's default microphone as mono WAV at that
+  microphone's own rate. One hour at 48 kHz takes about 350 MB.
+- Nobody has tested recording on Windows, Linux, or phones, or through sleep,
+  screen lock, a full disk, or a disconnected microphone on real hardware.
 
 ## Try the encrypted sample copy
 
@@ -53,7 +113,7 @@ Deletion targets the fixed sample path, so keep other files out of that slot.
 
 The [age](https://github.com/str4d/rage) library encrypts the file with your
 passphrase. Its authors label it beta. This file format is a trial for the
-fictional visit only. Copies must match the bundled sample. Real visits will use a different format.
+fictional visit only. Copies must match the bundled sample. Recordings use a different format.
 
 ## How a visit will work
 

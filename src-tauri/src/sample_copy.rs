@@ -3,13 +3,18 @@
 //! stores no consent record because nobody recorded anything.
 
 use std::{
-    fs::{self, DirBuilder, File, OpenOptions},
-    io::{self, Read, Write},
+    fs::{self, File},
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
-use age::{scrypt, secrecy::ExposeSecret, secrecy::SecretString, DecryptError};
+use age::{scrypt, secrecy::SecretString, DecryptError};
 use serde::{Deserialize, Serialize};
+
+use crate::private_files::{
+    create_folders, encrypt_with_passphrase, entry_is, is_long_enough, write_new, PathError,
+    VISITS, WORK_FACTOR,
+};
 
 const SAMPLE_JSON: &str = include_str!("../../fixtures/synthetic-visit.json");
 
@@ -18,15 +23,9 @@ const VERSION: u32 = 1;
 const PROFILE_ID: &str = "5b0c6c0e-6f0d-4a53-9b43-0d6f3c1f7a21";
 const VISIT_ID: &str = "c2a9f4d7-1e38-4b6a-8f05-7d2b9e64c310";
 
-/// Folders from the home folder down to the visit. Desktop and Documents are
-/// avoided because iCloud Drive and OneDrive often sync them.
-const FOLDERS: [&str; 3] = ["Patient Side Scribe", "visits", VISIT_ID];
+const FOLDERS: [&str; 3] = [VISITS[0], VISITS[1], VISIT_ID];
 const FILE_NAME: &str = "visit.age";
 
-const MIN_PASSPHRASE_CHARS: usize = 12;
-/// scrypt with N = 2^18, which needs 256 MiB. Fixed so that a file with an
-/// inflated cost is refused.
-const WORK_FACTOR: u8 = 18;
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -47,6 +46,15 @@ pub enum CopyError {
 impl From<io::Error> for CopyError {
     fn from(_: io::Error) -> Self {
         Self::Storage
+    }
+}
+
+impl From<PathError> for CopyError {
+    fn from(error: PathError) -> Self {
+        match error {
+            PathError::Unsafe => Self::UnsafeLocation,
+            PathError::Storage => Self::Storage,
+        }
     }
 }
 
@@ -97,7 +105,7 @@ pub fn exists(home: &Path) -> Result<bool, CopyError> {
 }
 
 pub fn save(home: &Path, passphrase: SecretString) -> Result<(), CopyError> {
-    if passphrase.expose_secret().chars().count() < MIN_PASSPHRASE_CHARS {
+    if !is_long_enough(&passphrase) {
         return Err(CopyError::PassphraseTooShort);
     }
     if exists(home)? {
@@ -105,25 +113,11 @@ pub fn save(home: &Path, passphrase: SecretString) -> Result<(), CopyError> {
     }
     let visit = serde_json::from_str(SAMPLE_JSON).map_err(|_| CopyError::Unreadable)?;
     let ciphertext = encrypt(visit, passphrase)?;
-    let path = create_folders(home)?.join(FILE_NAME);
-
-    let mut options = OpenOptions::new();
-    // create_new neither replaces an existing file nor follows a link.
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&path).map_err(|error| match error.kind() {
+    let path = create_folders(home, &FOLDERS)?.join(FILE_NAME);
+    write_new(&path, &ciphertext).map_err(|error| match error.kind() {
         io::ErrorKind::AlreadyExists => CopyError::AlreadySaved,
         _ => CopyError::Storage,
-    })?;
-
-    let written = file.write_all(&ciphertext).and_then(|()| file.sync_all());
-    drop(file);
-    if written.is_err() {
-        // Best effort. A leftover fragment is ciphertext that the user can delete.
-        let _ = fs::remove_file(&path);
-    }
-    Ok(written?)
+    })
 }
 
 pub fn reopen(home: &Path, passphrase: SecretString) -> Result<SampleVisit, CopyError> {
@@ -159,9 +153,7 @@ fn encrypt(visit: SampleVisit, passphrase: SecretString) -> Result<Vec<u8>, Copy
         visit,
     };
     let plaintext = serde_json::to_vec(&payload).map_err(|_| CopyError::Storage)?;
-    let mut recipient = scrypt::Recipient::new(passphrase);
-    recipient.set_work_factor(WORK_FACTOR);
-    age::encrypt(&recipient, &plaintext).map_err(|_| CopyError::Storage)
+    encrypt_with_passphrase(passphrase, &plaintext).map_err(|_| CopyError::Storage)
 }
 
 fn decrypt(ciphertext: &[u8], passphrase: SecretString) -> Result<SampleVisit, CopyError> {
@@ -201,32 +193,6 @@ fn find(home: &Path) -> Result<Option<PathBuf>, CopyError> {
     }
     path.push(FILE_NAME);
     Ok(entry_is(&path, fs::Metadata::is_file)?.then_some(path))
-}
-
-/// `Ok(false)` means nothing is there. The check does not follow links, so a
-/// link is neither a folder nor a file.
-fn entry_is(path: &Path, expected: fn(&fs::Metadata) -> bool) -> Result<bool, CopyError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if expected(&metadata) => Ok(true),
-        Ok(_) => Err(CopyError::UnsafeLocation),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(CopyError::Storage),
-    }
-}
-
-fn create_folders(home: &Path) -> Result<PathBuf, CopyError> {
-    let mut builder = DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-
-    let mut path = home.to_path_buf();
-    for folder in FOLDERS {
-        path.push(folder);
-        if !entry_is(&path, fs::Metadata::is_dir)? {
-            builder.create(&path)?;
-        }
-    }
-    Ok(path)
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { type CopyMessage, type CopyTask, type Language, messages } from "./i18n";
+import { PassphraseField, takeSecrets } from "./PassphraseField";
 import {
   deleteSampleCopy,
   hasSampleCopy,
@@ -73,7 +74,11 @@ export function SampleCopyPanel({
   }
 
   function submitSave(event: FormEvent<HTMLFormElement>) {
-    const [passphrase, repeated] = takeSecrets(event, ["passphrase", "repeated"]);
+    event.preventDefault();
+    const [passphrase, repeated] = takeSecrets(event.currentTarget, [
+      "passphrase",
+      "repeated",
+    ]);
     if (passphrase !== repeated) {
       setMessage({ kind: "error", key: "mismatch" });
       return;
@@ -89,7 +94,8 @@ export function SampleCopyPanel({
   }
 
   function submitReopen(event: FormEvent<HTMLFormElement>) {
-    const [passphrase] = takeSecrets(event, ["passphrase"]);
+    event.preventDefault();
+    const [passphrase] = takeSecrets(event.currentTarget, ["passphrase"]);
     void run(
       "opening",
       async () => ({ status: "open", visit: await reopenSampleCopy(passphrase) }),
@@ -203,49 +209,4 @@ export function SampleCopyPanel({
       </dialog>
     </section>
   );
-}
-
-function PassphraseField({
-  name,
-  label,
-  hint,
-  autoComplete,
-}: {
-  name: string;
-  label: string;
-  hint?: string;
-  autoComplete: "new-password" | "current-password";
-}) {
-  const id = useId();
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        name={name}
-        type="password"
-        autoComplete={autoComplete}
-        aria-describedby={hint && `${id}-hint`}
-      />
-      {hint && (
-        <p id={`${id}-hint`} className="secondary">
-          {hint}
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** Reads the fields and empties the form, so no passphrase stays on screen. */
-function takeSecrets<const Names extends readonly string[]>(
-  event: FormEvent<HTMLFormElement>,
-  names: Names,
-): { [Index in keyof Names]: string } {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const data = new FormData(form);
-  form.reset();
-  return names.map((name) => String(data.get(name) ?? "")) as {
-    [Index in keyof Names]: string;
-  };
 }

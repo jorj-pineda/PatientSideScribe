@@ -40,3 +40,20 @@ fn webview_has_no_capabilities() {
         "this build needs no webview permissions"
     );
 }
+
+#[test]
+fn macos_builds_explain_and_declare_microphone_use() {
+    let description = include_str!("../Info.plist")
+        .split_once("<key>NSMicrophoneUsageDescription</key>")
+        .map(|(_, rest)| rest)
+        .expect("macOS ends an app that opens the microphone without a description");
+    assert!(description.contains("everyone agreed") && description.contains("todos aceptaron"));
+
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid Tauri config");
+    assert_eq!(
+        config["bundle"]["macOS"]["entitlements"],
+        "Entitlements.plist"
+    );
+    assert!(include_str!("../Entitlements.plist").contains("com.apple.security.device.audio-input"));
+}
