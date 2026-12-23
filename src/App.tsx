@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { syntheticVisit } from "../fixtures/synthetic-visit";
 import icon from "./assets/icon.svg";
+import { ConsentPreview } from "./ConsentPreview";
 import {
   type Language,
   languageNames,
@@ -27,7 +28,10 @@ export function App() {
         </div>
         <LanguagePicker language={language} onChange={setLanguage} />
       </header>
-      <VisitView copy={copy} language={language} onCopyChange={setCopy} />
+      <main>
+        <ConsentPreview language={language} />
+        <VisitView copy={copy} language={language} onCopyChange={setCopy} />
+      </main>
     </>
   );
 }
@@ -71,7 +75,7 @@ function VisitView({
   const visit = copy.status === "open" ? copy.visit : syntheticVisit;
 
   return (
-    <main>
+    <>
       <h1>{visit.title[language]}</h1>
       <p className="notice">
         <strong>{text.sampleTitle}</strong>
@@ -117,7 +121,7 @@ function VisitView({
           ))}
         </ol>
       </section>
-    </main>
+    </>
   );
 }
 

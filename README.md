@@ -6,7 +6,8 @@ task and replay the moment it came up.
 
 **Status: design and setup, Phase 0.** The desktop preview shows one fictional
 visit in English and Spanish. It can save, reopen, and delete one encrypted copy
-of that visit. It cannot record, play audio, or save real visits.
+of that visit. It also previews the consent prompt. It cannot record, play audio,
+or save real visits.
 We're targeting macOS, Windows, Android, and iPhone. Release dates and device requirements are open.
 The first release will support one patient profile, with the interface,
 consent prompts, and transcription available in English and Spanish.
@@ -18,6 +19,20 @@ Install Node.js 22.12 or newer, stable Rust, and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
 From the PatientSideScribe repository root, run `npm ci` and then `npm run dev`.
 Use the language control to review the sample in English and Spanish.
+
+## Try the consent preview
+
+1. Select **Preview consent prompt**. The prompt tells you to ask everyone out
+   loud, including your clinician, and suggests what to say.
+2. Check the box and select **Confirm everyone agreed**. To refuse, select
+   **Do not record** or press Escape.
+3. Open the prompt again. The box is empty every time.
+
+The preview does not record, use the microphone, or save your answer. Rust accepts
+each prompt once and rejects canceled, replaced, and reused prompts. A successful
+preview shows the time and prompt version until you open the prompt again or quit.
+It cannot authorize a recording. The planned recorder still has to be connected
+to this check. The wording has not had external review.
 
 ## Try the encrypted sample copy
 

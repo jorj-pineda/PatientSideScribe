@@ -42,7 +42,8 @@ in both languages. Keep the app free with optional donations and GitHub Sponsors
       the synthetic visit on macOS. This trial format has fixed profile and
       visit IDs, no consent record, and no passphrase recovery.
 - [ ] Repeat the encrypted sample workflow on Windows and phones.
-- [ ] Localize consent prompts, settings, and error messages.
+- [ ] Localize consent prompts, settings, and error messages. The consent preview
+      and current errors are in English and Spanish. Settings do not exist yet.
 - [ ] Bundle UI assets locally. Restrict webview permissions and native
       network access. Keep model installation separate from visit processing.
 - [x] Add ignore rules for private files, synthetic fixtures, and CI checks
@@ -53,6 +54,9 @@ visit can be saved, reopened, and deleted offline without microphone access.
 
 ## Phase 1. Record and recover a visit
 
+- [x] Preview the consent prompt in English and Spanish on macOS. Rust accepts
+      each prompt once and rejects missing, false, canceled, replaced, and reused
+      confirmations. The preview saves nothing and has no microphone code.
 - [ ] Ask for verbal consent from everyone present. Require a fresh confirmation
       in the UI and enforce it in Rust before opening the microphone.
 - [ ] Store the confirmation time and prompt version with the recording.
