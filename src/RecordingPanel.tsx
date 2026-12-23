@@ -103,6 +103,9 @@ function ActiveRecording({
       </label>
       <div role="status">
         <p>{text.phaseNotes[phase]}</p>
+        {phase !== "stopping" && recording.indicatorFailed && (
+          <p className="message error">{text.indicatorFailed}</p>
+        )}
         {phase === "recording" && recording.quiet && (
           <p className="message error">{text.quiet}</p>
         )}

@@ -6,6 +6,8 @@ mod microphone;
 mod playback;
 mod private_files;
 mod recording;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod recording_indicator;
 mod sample_copy;
 mod saved_visits;
 mod speaker;
@@ -20,6 +22,7 @@ use playback::Playback;
 use recording::{Interruption, Recorder, StartError, Status};
 use sample_copy::{CopyError, SampleVisit};
 use saved_visits::{LibraryError, Listing, VisitDetails, VisitId};
+use serde::Serialize;
 use speaker::SystemSpeaker;
 use tauri::{
     webview::{PageLoadEvent, PermissionResponse},
@@ -44,10 +47,15 @@ fn main() -> tauri::Result<()> {
                 end_all(window, Interruption::AppClosed);
             }
         });
-    // Without a page there is no stop control.
     #[cfg(target_os = "macos")]
     let builder = builder
         .on_web_content_process_terminate(|webview| end_all(webview, Interruption::Unexpected));
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let builder = builder.setup(|app| {
+        recording_indicator::install(app.handle());
+        Ok(())
+    });
 
     builder
         .invoke_handler(tauri::generate_handler![
@@ -72,7 +80,9 @@ fn main() -> tauri::Result<()> {
         .build(tauri::generate_context!())?
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                app.state::<Library>().lock();
+                end_all(app, Interruption::AppClosed);
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                recording_indicator::remove(app);
                 app.state::<Recorder>().shut_down();
             }
         });
@@ -120,9 +130,23 @@ fn stop_recording(recorder: State<'_, Recorder>) {
     recorder.stop();
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordingView {
+    #[serde(flatten)]
+    status: Status,
+    indicator_failed: bool,
+}
+
 #[tauri::command]
-fn recording_status(recorder: State<'_, Recorder>) -> Status {
-    recorder.status()
+fn recording_status(_app: AppHandle, recorder: State<'_, Recorder>) -> RecordingView {
+    RecordingView {
+        status: recorder.status(),
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        indicator_failed: recording_indicator::has_failed(&_app),
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        indicator_failed: false,
+    }
 }
 
 // The library commands wait for disks, passphrase checks, and audio devices.

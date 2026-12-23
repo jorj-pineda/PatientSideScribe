@@ -74,7 +74,10 @@ visit can be saved, reopened, and deleted offline without microphone access.
       and simulated clocks.
 - [ ] Check the automatic lock through real sleep and wake.
 - [ ] Repeat listing, playback, automatic lock, and deletion on Windows and phones.
-- [ ] Show recording status and a stop control outside the app window.
+- [x] Show recording status and a stop control in the macOS menu bar. Tested with
+      a synthetic source while another app was in front.
+- [ ] Check the same control in the Windows system tray. The code compiles for
+      Windows but has not run there.
 - [ ] Test disk exhaustion, device disconnection, crashes, and sleep. On phones,
       keep recording through screen lock and app switching. Provide persistent
       status and a stop control where supported. Test calls and route changes.

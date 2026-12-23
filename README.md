@@ -32,7 +32,11 @@ Use the language control to review the sample in English and Spanish.
 3. The first time, macOS asks whether the app may use the microphone.
 4. While recording, the app shows the elapsed time, the microphone level, and a
    **Stop recording** button. It warns you if it hears nothing for a few seconds.
-5. Select **Stop recording**. The app shows the folder with your recording.
+5. On a Mac, a red record icon also appears in the menu bar while a recording starts,
+   runs, or saves. Click it to stop or cancel from another app. The labels are in
+   English and Spanish, and the menu shows nothing about the visit. If the app
+   cannot show the icon, it tells you to stop from its window.
+6. Select **Stop recording**. The app shows the folder with your recording.
 
 Rust opens the microphone only after it uses up your confirmation, and each
 confirmation works once. The prompt wording has not had external review.
@@ -123,6 +127,12 @@ unreadable, so keep the folder together if you move it.
   microphone's own rate. One hour at 48 kHz takes about 350 MB.
 - Nobody has tested recording or playback on Windows, Linux, or phones, or through sleep,
   screen lock, a full disk, or a disconnected microphone on real hardware.
+
+- The menu bar icon has been tested on one Mac with synthetic audio. macOS can hide
+  icons when the menu bar is full, and the app cannot tell. The same control
+  is built for the Windows system tray but has not run on Windows. Windows
+  may keep it in the overflow area and does not tell the app if adding it fails.
+  Linux has no such icon. You can always stop from the app window.
 
 ## Try the encrypted sample copy
 

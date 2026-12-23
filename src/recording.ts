@@ -44,15 +44,18 @@ type Progress = {
   possibleGaps: number;
 };
 
-export type ActiveStatus =
+export type ActiveStatus = (
   | { phase: "starting" }
-  | ({ phase: "recording" | "stopping" } & Progress);
+  | ({ phase: "recording" | "stopping" } & Progress)
+) & {
+  indicatorFailed?: boolean;
+};
 
 export type EndedStatus =
   | { phase: "finished"; saved: SavedVisit }
   | { phase: "interrupted"; reason: Interruption; saved: SavedVisit | null };
 
-/** Matches `Status` in `src-tauri/src/recording.rs`, which owns it. */
+/** Matches `RecordingView` in `src-tauri/src/main.rs`. */
 export type RecordingStatus = { phase: "idle" } | ActiveStatus | EndedStatus;
 
 export function isActive(status: RecordingStatus): status is ActiveStatus {

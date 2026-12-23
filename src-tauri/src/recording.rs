@@ -7,6 +7,7 @@
 
 use std::{
     any::Any,
+    io,
     panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
     sync::{
@@ -108,6 +109,42 @@ pub struct SavedVisit {
     possible_gaps: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivePhase {
+    Starting,
+    Recording,
+    Stopping,
+}
+
+#[derive(Clone)]
+pub struct ActiveRecording {
+    phase: ActivePhase,
+    signals: Arc<Signals>,
+    shared: Arc<Shared>,
+}
+
+impl PartialEq for ActiveRecording {
+    fn eq(&self, other: &Self) -> bool {
+        self.phase == other.phase && self.is_same_recording(other)
+    }
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+impl ActiveRecording {
+    pub fn phase(&self) -> ActivePhase {
+        self.phase
+    }
+
+    pub fn is_same_recording(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.signals, &other.signals)
+    }
+
+    pub fn stop(&self) {
+        self.signals.end(Ending::Stopped);
+        self.shared.close_if_ended();
+    }
+}
+
 /// Opens an audio source. The receipt is the only way in.
 pub trait Microphone: Send + Sync {
     /// May wait for the operating system's permission prompt. Must give up
@@ -193,12 +230,23 @@ impl Sink {
 }
 
 struct Session {
+    shutting_down: bool,
     status: Status,
     signals: Arc<Signals>,
     stream: Option<OpenStream>,
 }
 
 impl Session {
+    fn ensure_available(&self) -> Result<(), StartError> {
+        if self.shutting_down {
+            return Err(ConsentError::Unavailable.into());
+        }
+        if self.is_active() {
+            return Err(StartError::AlreadyRecording);
+        }
+        Ok(())
+    }
+
     fn is_active(&self) -> bool {
         matches!(
             self.status,
@@ -244,8 +292,23 @@ impl Shared {
         if session.signals.ended() {
             let stream = session.wind_down();
             drop(session);
+            self.changed.notify_all();
             drop(stream);
         }
+    }
+
+    fn active(self: &Arc<Self>, session: &Session) -> Option<ActiveRecording> {
+        let phase = match session.status {
+            Status::Starting => ActivePhase::Starting,
+            Status::Recording(_) => ActivePhase::Recording,
+            Status::Stopping(_) => ActivePhase::Stopping,
+            Status::Idle | Status::Finished { .. } | Status::Interrupted { .. } => return None,
+        };
+        Some(ActiveRecording {
+            phase,
+            signals: session.signals.clone(),
+            shared: self.clone(),
+        })
     }
 }
 
@@ -255,13 +318,25 @@ pub struct Recorder {
     shared: Arc<Shared>,
 }
 
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        self.stop_watching();
+    }
+}
+
 impl Recorder {
+    fn stop_watching(&self) {
+        self.shared.session().shutting_down = true;
+        self.shared.changed.notify_all();
+    }
+
     pub fn new(microphone: impl Microphone + 'static) -> Self {
         Self {
             gate: ConsentGate::default(),
             microphone: Arc::new(microphone),
             shared: Arc::new(Shared {
                 session: Mutex::new(Session {
+                    shutting_down: false,
                     status: Status::Idle,
                     signals: Arc::default(),
                     stream: None,
@@ -273,9 +348,7 @@ impl Recorder {
 
     pub fn begin_consent(&self) -> Result<ConsentPrompt, StartError> {
         let session = self.shared.session();
-        if session.is_active() {
-            return Err(StartError::AlreadyRecording);
-        }
+        session.ensure_available()?;
         Ok(self.gate.begin()?)
     }
 
@@ -295,9 +368,7 @@ impl Recorder {
     ) -> Result<(), StartError> {
         // Held to the end, so a second start sees this one.
         let mut session = self.shared.session();
-        if session.is_active() {
-            return Err(StartError::AlreadyRecording);
-        }
+        session.ensure_available()?;
         if !is_long_enough(&passphrase) {
             return Err(StartError::PassphraseTooShort);
         }
@@ -306,6 +377,7 @@ impl Recorder {
 
         let signals = Arc::<Signals>::default();
         *session = Session {
+            shutting_down: false,
             status: Status::Starting,
             signals: signals.clone(),
             stream: None,
@@ -333,6 +405,36 @@ impl Recorder {
                 saved: None,
             };
         }
+        drop(session);
+        self.shared.changed.notify_all();
+        Ok(())
+    }
+
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    pub fn watch_latest(
+        &self,
+        show: impl Fn(Option<ActiveRecording>) + Send + 'static,
+    ) -> io::Result<()> {
+        let shared = self.shared.clone();
+        thread::Builder::new()
+            .name("recording-watch".into())
+            .spawn(move || {
+                let mut shown: Option<ActiveRecording> = None;
+                loop {
+                    let session = shared
+                        .changed
+                        .wait_while(shared.session(), |session| {
+                            !session.shutting_down && shared.active(session) == shown
+                        })
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if session.shutting_down {
+                        return;
+                    }
+                    shown = shared.active(&session);
+                    drop(session);
+                    show(shown.clone());
+                }
+            })?;
         Ok(())
     }
 
@@ -350,6 +452,7 @@ impl Recorder {
 
     /// Interrupts, then waits a limited time for the last audio to be saved.
     pub fn shut_down(&self) {
+        self.stop_watching();
         self.interrupt(Interruption::AppClosed);
         let _ = self.shared.changed.wait_timeout_while(
             self.shared.session(),
@@ -456,6 +559,7 @@ fn capture(
             session.status = Status::Recording(Progress::default());
         }
     }
+    shared.changed.notify_all();
 
     let to_ms = |samples: u64| samples * 1000 / u64::from(sample_rate);
     let mut pending = Vec::with_capacity(segment_samples * 2);
@@ -544,6 +648,7 @@ mod tests {
         path::Path,
         sync::{
             atomic::{AtomicBool, AtomicUsize},
+            mpsc::{channel, Receiver},
             Barrier,
         },
         time::UNIX_EPOCH,
@@ -1001,6 +1106,125 @@ mod tests {
         );
         assert_eq!(rig.times_opened(), 0);
         assert!(rig.visits().is_empty());
+    }
+
+    fn watch(rig: &Rig) -> Receiver<Option<ActiveRecording>> {
+        let (shown, changes) = channel();
+        rig.recorder
+            .watch_latest(move |active| drop(shown.send(active)))
+            .unwrap();
+        changes
+    }
+
+    #[test]
+    fn shutting_down_releases_the_indicator() {
+        let rig = Rig::new();
+        let changes = watch(&rig);
+        let confirmation = rig.answer(true);
+        rig.recorder.shut_down();
+        assert!(rig.recorder.begin_consent().is_err());
+        assert!(rig.start(&confirmation).is_err());
+        assert_eq!(rig.times_opened(), 0);
+        assert!(matches!(
+            changes.recv_timeout(Duration::from_secs(2)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
+
+    fn next(changes: &Receiver<Option<ActiveRecording>>) -> Option<ActiveRecording> {
+        changes.recv_timeout(Duration::from_secs(30)).unwrap()
+    }
+
+    #[test]
+    fn a_watcher_follows_the_recording_and_can_stop_it() {
+        let rig = Rig::with(FakeState {
+            prompt_unanswered: true.into(),
+            ..FakeState::default()
+        });
+        let changes = watch(&rig);
+        rig.start(&rig.answer(true)).unwrap();
+        assert_eq!(next(&changes).unwrap().phase(), ActivePhase::Starting);
+
+        let prompt = &rig.microphone.0.prompt_unanswered;
+        prompt.store(false, Ordering::SeqCst);
+        let recording = next(&changes).unwrap();
+        assert_eq!(recording.phase(), ActivePhase::Recording);
+        rig.hear(0, &speech(RATE as usize));
+
+        recording.stop();
+        assert!(!rig.is_listening());
+        while let Some(active) = next(&changes) {
+            assert_eq!(active.phase(), ActivePhase::Stopping);
+        }
+        let Status::Finished { saved } = rig.recorder.status() else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert_eq!(open_visit(&saved.folder).segments, [speech(RATE as usize)]);
+        assert!(changes.recv_timeout(TICK * 4).is_err());
+    }
+
+    #[test]
+    fn a_watcher_can_cancel_during_the_permission_prompt() {
+        let rig = Rig::with(FakeState {
+            prompt_unanswered: true.into(),
+            ..FakeState::default()
+        });
+        let changes = watch(&rig);
+        rig.start(&rig.answer(true)).unwrap();
+        next(&changes).unwrap().stop();
+        while next(&changes).is_some() {}
+        assert_eq!(
+            rig.recorder.status(),
+            Status::Interrupted {
+                reason: Interruption::NothingRecorded,
+                saved: None
+            }
+        );
+        assert_eq!(rig.times_opened(), 0);
+    }
+
+    #[test]
+    fn a_watcher_sees_an_interruption_end() {
+        let rig = Rig::recording();
+        let changes = watch(&rig);
+        assert_eq!(next(&changes).unwrap().phase(), ActivePhase::Recording);
+        rig.hear(0, &speech(100));
+        rig.signals().interrupt(Interruption::DeviceLost);
+        while next(&changes).is_some() {}
+        assert!(matches!(
+            rig.recorder.status(),
+            Status::Interrupted {
+                reason: Interruption::DeviceLost,
+                saved: Some(_)
+            }
+        ));
+    }
+
+    #[test]
+    fn a_late_stop_leaves_the_next_recording_running() {
+        let rig = Rig::recording();
+        let changes = watch(&rig);
+        let first = next(&changes).unwrap();
+        rig.hear(0, &speech(100));
+        rig.recorder.stop();
+        rig.wait_until_ended();
+
+        rig.start(&rig.answer(true)).unwrap();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        first.stop();
+        thread::sleep(TICK * 2);
+        assert!(rig.is_listening());
+        assert!(matches!(rig.recorder.status(), Status::Recording(_)));
+
+        let second = loop {
+            match next(&changes) {
+                Some(active) if !active.is_same_recording(&first) => break active,
+                _ => {}
+            }
+        };
+        rig.hear(0, &speech(100));
+        second.stop();
+        assert!(matches!(rig.wait_until_ended(), Status::Finished { .. }));
     }
 
     /// Records one second, runs `event`, and checks that the audio before it
