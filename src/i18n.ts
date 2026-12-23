@@ -1,3 +1,4 @@
+import type { LibraryError, VisitEnding } from "./library";
 import type { ActiveStatus, Interruption, StartError } from "./recording";
 import type { CopyError } from "./sample-copy";
 
@@ -78,7 +79,52 @@ type RecordingMessages = {
   saved: (length: string) => string;
   consentRecord: (time: string, promptVersion: string) => string;
   folder: string;
-  noPlayback: string;
+  inLibrary: string;
+};
+
+export type LibraryMessage =
+  | { kind: "error"; key: LibraryError }
+  | { kind: "success"; key: "locked" | "deleted" };
+
+type LibraryMessages = {
+  heading: string;
+  about: string;
+  estimates: string;
+  empty: string;
+  refresh: string;
+  skipped: (count: number) => string;
+  unknownDate: string;
+  startedAbout: (time: string) => string;
+  upTo: (length: string) => string;
+  noAudioFiles: string;
+  noEndFile: string;
+  choose: string;
+  passphrase: string;
+  unlock: string;
+  cancel: string;
+  unlocking: string;
+  endings: Record<VisitEnding["kind"], string>;
+  missingParts: (count: number) => string;
+  mismatched: string;
+  notPlayable: string;
+  play: string;
+  pause: string;
+  back: string;
+  forward: string;
+  position: string;
+  positionOf: (position: string, length: string) => string;
+  outputLost: string;
+  unreadablePart: (from: string, until: string) => string;
+  skipTo: (time: string) => string;
+  lock: string;
+  delete: string;
+  deleteTitle: string;
+  deleteWarning: (time: string, length: string) => string;
+  keep: string;
+  confirmDelete: string;
+  deleting: string;
+  errors: Record<LibraryError, string>;
+  successes: Record<Extract<LibraryMessage, { kind: "success" }>["key"], string>;
 };
 
 type Messages = {
@@ -94,6 +140,7 @@ type Messages = {
   showingBundled: string;
   showingCopy: string;
   recording: RecordingMessages;
+  library: LibraryMessages;
   copy: CopyMessages;
 };
 
@@ -183,8 +230,87 @@ export const messages: Record<Language, Messages> = {
       consentRecord: (time, promptVersion) =>
         `You confirmed everyone’s permission on ${time}. Prompt version: ${promptVersion}.`,
       folder: "Folder:",
-      noPlayback:
-        "The app cannot play or delete recordings yet. The README explains how to open and remove these files.",
+      inLibrary: "You can play or delete it under “Your recordings” below.",
+    },
+    library: {
+      heading: "Your recordings",
+      about:
+        "Each recording needs the passphrase you chose for it. Only one can be unlocked at a time.",
+      estimates:
+        "While a recording is locked, its date and length are estimates from file dates and names. They can be wrong.",
+      empty: "There are no recordings in the visits folder.",
+      refresh: "Refresh list",
+      skipped: (count) =>
+        count === 1
+          ? "1 item in the visits folder is a link or cannot be read, so it is not listed."
+          : `${count} items in the visits folder are links or cannot be read, so they are not listed.`,
+      unknownDate: "Unknown date",
+      startedAbout: (time) => `About ${time}`,
+      upTo: (length) => `Up to ${length} of audio`,
+      noAudioFiles: "No audio files found",
+      noEndFile: "The file that marks the end is missing. The recording may be incomplete.",
+      choose: "Unlock…",
+      passphrase: "Passphrase for this recording",
+      unlock: "Unlock",
+      cancel: "Cancel",
+      unlocking: "Checking the passphrase…",
+      endings: {
+        stopped: "You stopped this recording.",
+        interrupted: "This recording was interrupted.",
+        noRecord:
+          "This recording is incomplete. It has no end record, which can happen if the app crashes. The last few seconds may be missing.",
+        unreadableRecord:
+          "The end record is damaged, so the app cannot tell how this recording ended.",
+      },
+      missingParts: (count) =>
+        count === 1
+          ? "1 part of the audio is missing. Playback stops there and tells you."
+          : `${count} parts of the audio are missing. Playback stops at each one and tells you.`,
+      mismatched:
+        "The audio does not match the length in the end record. Some audio may be missing or extra.",
+      notPlayable: "This recording has no audio that the app can read.",
+      play: "Play",
+      pause: "Pause",
+      back: "Back 10 seconds",
+      forward: "Forward 10 seconds",
+      position: "Position",
+      positionOf: (position, length) => `${position} of ${length}`,
+      outputLost:
+        "Playback stopped because the sound output changed or is not available. Check it, then select “Play.”",
+      unreadablePart: (from, until) =>
+        `Playback stopped. The audio from ${from} to ${until} is missing or damaged.`,
+      skipTo: (time) => `Skip to ${time} and play`,
+      lock: "Lock recording",
+      delete: "Delete recording…",
+      deleteTitle: "Delete this recording?",
+      deleteWarning: (time, length) =>
+        `This deletes the recording from ${time} (${length}). You cannot undo this. Backups and copies made by other software are not deleted.`,
+      keep: "Keep recording",
+      confirmDelete: "Delete recording",
+      deleting: "Deleting the recording…",
+      errors: {
+        recording: "Recordings stay locked while the app records.",
+        busy: "The app is still checking another passphrase. Try again in a moment.",
+        locked: "The recording was locked. Enter its passphrase to unlock it again.",
+        cannotUnlock:
+          "The recording did not unlock. Check the passphrase and try again. If you are sure it is right, the key file may be damaged.",
+        unreadable:
+          "The recording is damaged, incomplete, or from another version of the app. Nothing was changed. The README explains how to remove its folder yourself.",
+        notFound: "The recording is no longer in the visits folder. Refresh the list.",
+        inUse: "Another window of this app is recording or showing this visit. Close it first.",
+        unsafeLocation:
+          "The app found a link or an unexpected item where the recording belongs, so it changed nothing. Check the “Patient Side Scribe” folder in your home folder.",
+        unexpectedItems:
+          "Nothing was deleted. The recording’s folder holds items that the app did not create. Move them somewhere else, then try again.",
+        partlyDeleted:
+          "The app could not delete everything. Check the folder permissions, then unlock the recording and try again.",
+        storage:
+          "The app could not read the visits folder. Check the folder permissions, then try again.",
+      },
+      successes: {
+        locked: "Recording locked.",
+        deleted: "Recording deleted.",
+      },
     },
     copy: {
       heading: "Encrypted copy",
@@ -323,8 +449,91 @@ export const messages: Record<Language, Messages> = {
       consentRecord: (time, promptVersion) =>
         `Confirmó el permiso de todos el ${time}. Versión de la solicitud: ${promptVersion}.`,
       folder: "Carpeta:",
-      noPlayback:
-        "La aplicación todavía no puede reproducir ni eliminar grabaciones. El archivo README explica cómo abrir y quitar estos archivos.",
+      inLibrary: "Puede reproducirla o eliminarla más abajo, en «Sus grabaciones».",
+    },
+    library: {
+      heading: "Sus grabaciones",
+      about:
+        "Cada grabación necesita la frase de contraseña que usted eligió para ella. Solo una puede estar desbloqueada a la vez.",
+      estimates:
+        "Mientras una grabación está bloqueada, su fecha y duración son estimaciones según las fechas y los nombres de los archivos. Pueden ser incorrectas.",
+      empty: "No hay grabaciones en la carpeta de consultas.",
+      refresh: "Actualizar la lista",
+      skipped: (count) =>
+        count === 1
+          ? "1 elemento de la carpeta de consultas es un enlace o no se puede leer, así que no aparece en la lista."
+          : `${count} elementos de la carpeta de consultas son enlaces o no se pueden leer, así que no aparecen en la lista.`,
+      unknownDate: "Fecha desconocida",
+      startedAbout: (time) => `Aprox. ${time}`,
+      upTo: (length) => `Hasta ${length} de audio`,
+      noAudioFiles: "No se encontraron archivos de audio",
+      noEndFile:
+        "Falta el archivo que marca el final. Es posible que la grabación esté incompleta.",
+      choose: "Desbloquear…",
+      passphrase: "Frase de contraseña de esta grabación",
+      unlock: "Desbloquear",
+      cancel: "Cancelar",
+      unlocking: "Comprobando la frase de contraseña…",
+      endings: {
+        stopped: "Usted detuvo esta grabación.",
+        interrupted: "Esta grabación se interrumpió.",
+        noRecord:
+          "Esta grabación está incompleta. No tiene registro final, lo que puede ocurrir si la aplicación falla. Pueden faltar los últimos segundos.",
+        unreadableRecord:
+          "El registro final está dañado, así que la aplicación no puede saber cómo terminó esta grabación.",
+      },
+      missingParts: (count) =>
+        count === 1
+          ? "Falta 1 parte del audio. La reproducción se detiene ahí y le avisa."
+          : `Faltan ${count} partes del audio. La reproducción se detiene en cada una y le avisa.`,
+      mismatched:
+        "El audio no coincide con la duración del registro final. Puede faltar o sobrar audio.",
+      notPlayable: "Esta grabación no tiene audio que la aplicación pueda leer.",
+      play: "Reproducir",
+      pause: "Pausar",
+      back: "Retroceder 10 segundos",
+      forward: "Avanzar 10 segundos",
+      position: "Posición",
+      positionOf: (position, length) => `${position} de ${length}`,
+      outputLost:
+        "La reproducción se detuvo porque la salida de sonido cambió o no está disponible. Revísela y elija «Reproducir».",
+      unreadablePart: (from, until) =>
+        `La reproducción se detuvo. El audio de ${from} a ${until} falta o está dañado.`,
+      skipTo: (time) => `Saltar a ${time} y reproducir`,
+      lock: "Bloquear la grabación",
+      delete: "Eliminar la grabación…",
+      deleteTitle: "¿Eliminar esta grabación?",
+      deleteWarning: (time, length) =>
+        `Se eliminará la grabación del ${time} (${length}). No se puede deshacer. Las copias de seguridad y las copias hechas por otros programas no se eliminan.`,
+      keep: "Conservar la grabación",
+      confirmDelete: "Eliminar la grabación",
+      deleting: "Eliminando la grabación…",
+      errors: {
+        recording: "Las grabaciones permanecen bloqueadas mientras la aplicación graba.",
+        busy: "La aplicación todavía está comprobando otra frase de contraseña. Inténtelo de nuevo en un momento.",
+        locked:
+          "La grabación se bloqueó. Escriba su frase de contraseña para desbloquearla de nuevo.",
+        cannotUnlock:
+          "La grabación no se desbloqueó. Revise la frase de contraseña e inténtelo de nuevo. Si la frase es correcta, es posible que el archivo de la clave esté dañado.",
+        unreadable:
+          "La grabación está dañada, está incompleta o es de otra versión de la aplicación. No se modificó nada. El archivo README explica cómo quitar su carpeta.",
+        notFound:
+          "La grabación ya no está en la carpeta de consultas. Actualice la lista.",
+        inUse:
+          "Otra ventana de esta aplicación está grabando o mostrando esta consulta. Ciérrela primero.",
+        unsafeLocation:
+          "La aplicación encontró un enlace o un elemento inesperado en el lugar de la grabación y no modificó nada. Revise la carpeta «Patient Side Scribe» de su carpeta de inicio.",
+        unexpectedItems:
+          "No se eliminó nada. La carpeta de la grabación contiene elementos que la aplicación no creó. Muévalos a otro lugar e inténtelo de nuevo.",
+        partlyDeleted:
+          "La aplicación no pudo eliminar todo. Revise los permisos de la carpeta, desbloquee la grabación e inténtelo de nuevo.",
+        storage:
+          "La aplicación no pudo leer la carpeta de consultas. Revise los permisos de la carpeta e inténtelo de nuevo.",
+      },
+      successes: {
+        locked: "Grabación bloqueada.",
+        deleted: "Grabación eliminada.",
+      },
     },
     copy: {
       heading: "Copia cifrada",
@@ -379,4 +588,12 @@ export const messages: Record<Language, Messages> = {
 
 export function preferredLanguage(tag: string): Language {
   return tag.toLowerCase().split("-")[0] === "es" ? "es" : "en";
+}
+
+export function formatTime(
+  unixMs: number,
+  language: Language,
+  timeStyle: "short" | "medium" = "medium",
+) {
+  return new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle }).format(unixMs);
 }

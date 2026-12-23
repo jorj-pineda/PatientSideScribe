@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { type Language, messages } from "./i18n";
+import { formatTime, type Language, messages } from "./i18n";
 import { PassphraseField, takeSecrets } from "./PassphraseField";
 import {
   type ActiveStatus,
@@ -15,7 +15,7 @@ import {
   stopRecording,
   toStartError,
 } from "./recording";
-import { clock } from "./visit";
+import { clockMs } from "./visit";
 
 type PassphraseProblem = "mismatch" | "passphraseTooShort";
 
@@ -83,7 +83,7 @@ function ActiveRecording({
         {text.phases[phase]}
       </h1>
       <p role="timer" className="elapsed">
-        {clock(Math.floor((progress?.elapsedMs ?? 0) / 1000))}
+        {clockMs(progress?.elapsedMs ?? 0)}
       </p>
       <button
         type="button"
@@ -243,7 +243,7 @@ function Saved({ language, saved }: { language: Language; saved: SavedVisit }) {
   const text = messages[language].recording;
   return (
     <>
-      <p>{text.saved(clock(Math.floor(saved.durationMs / 1000)))}</p>
+      <p>{text.saved(clockMs(saved.durationMs))}</p>
       {saved.possibleGaps > 0 && <p>{text.possibleGaps}</p>}
       <p>
         {text.consentRecord(
@@ -254,7 +254,7 @@ function Saved({ language, saved }: { language: Language; saved: SavedVisit }) {
       <p>
         {text.folder} <code>{saved.folder}</code>
       </p>
-      <p>{text.noPlayback}</p>
+      <p>{text.inLibrary}</p>
     </>
   );
 }
@@ -368,10 +368,4 @@ function ConsentDialog({
 /** Spreads -60 to 0 dBFS over the meter, closer to how loudness is heard. */
 function loudness(peak: number) {
   return Math.min(1, Math.max(0, 1 + Math.log10(Math.max(peak, 1e-6)) / 3));
-}
-
-function formatTime(unixMs: number, language: Language) {
-  return new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "medium" }).format(
-    unixMs,
-  );
 }

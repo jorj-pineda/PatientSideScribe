@@ -156,8 +156,8 @@ h2 {
 }
 
 .copy,
-.copy form fieldset,
-.copy dialog > div,
+:is(.copy, .panel) form fieldset,
+:is(.copy, .panel) dialog > div,
 .panel,
 .panel form {
   display: grid;
@@ -170,14 +170,14 @@ h2 {
   padding: 1rem 1.25rem;
 }
 
-.copy fieldset {
+:is(.copy, .panel) fieldset {
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.copy .task:empty {
+:is(.copy, .panel) .task:empty {
   display: none;
 }
 
@@ -221,7 +221,7 @@ h2 {
   color: var(--on-accent);
 }
 
-.copy button.danger {
+:is(.copy, .panel) button.danger {
   border-color: var(--danger);
   color: var(--danger);
 }
@@ -339,6 +339,51 @@ h2 {
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
+}
+
+.visits {
+  list-style: none;
+}
+
+.visits li {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.open-visit,
+.player {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.player {
+  padding-block: 0.5rem;
+}
+
+.panel button.play {
+  min-width: 8rem;
+  min-height: 3.5rem;
+  font-size: 1.125rem;
+}
+
+.player label {
+  font-weight: 600;
+}
+
+.player input {
+  width: 100%;
+  height: 2.75rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .panel blockquote {

@@ -2814,6 +2814,7 @@ dependencies = [
  "objc2",
  "objc2-av-foundation",
  "rtrb",
+ "same-file",
  "serde",
  "serde_json",
  "tauri",

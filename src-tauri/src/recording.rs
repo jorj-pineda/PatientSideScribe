@@ -19,16 +19,14 @@ use std::{
 
 use age::secrecy::SecretString;
 use rtrb::{Consumer, Producer, RingBuffer};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     consent::{AttemptId, Confirmation, ConsentError, ConsentGate, ConsentPrompt, ConsentReceipt},
     private_files::is_long_enough,
-    visit_folder::{Summary, VisitFolder},
+    visit_folder::{Summary, VisitFolder, SEGMENT_SECONDS},
 };
 
-/// Completed segments survive a crash. Queued samples may still be lost.
-const SEGMENT_SECONDS: usize = 5;
 /// About 21 seconds at 48 kHz, to ride out a slow disk.
 const BUFFER_SAMPLES: usize = 1 << 20;
 const TICK: Duration = Duration::from_millis(50);
@@ -41,7 +39,7 @@ const QUIET_SECONDS: u64 = 3;
 const QUIET_PEAK: u16 = 33;
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Interruption {
     PermissionDenied,
@@ -286,12 +284,14 @@ impl Recorder {
     }
 
     /// Uses up the prompt and returns at once. A passphrase that is too short
-    /// leaves the prompt valid.
+    /// leaves the prompt valid. `lock_library` runs before the microphone can
+    /// open, and after it runs `is_active` reports this recording.
     pub fn start(
         &self,
         home: PathBuf,
         confirmation: &Confirmation,
         passphrase: SecretString,
+        lock_library: impl FnOnce(),
     ) -> Result<(), StartError> {
         // Held to the end, so a second start sees this one.
         let mut session = self.shared.session();
@@ -302,6 +302,7 @@ impl Recorder {
             return Err(StartError::PassphraseTooShort);
         }
         let consent = self.gate.confirm(confirmation)?;
+        lock_library();
 
         let signals = Arc::<Signals>::default();
         *session = Session {
@@ -355,6 +356,10 @@ impl Recorder {
             SHUTDOWN_LIMIT,
             |session| session.is_active(),
         );
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.shared.session().is_active()
     }
 
     pub fn status(&self) -> Status {
@@ -411,7 +416,7 @@ fn record(
     }
 
     let possible_gaps = signals.possible_gaps.load(Ordering::Relaxed);
-    let finished = visit.finish(&Summary {
+    let finished = visit.finish(Summary {
         interruption,
         duration_ms,
         possible_gaps,
@@ -630,7 +635,8 @@ mod tests {
 
         fn start(&self, confirmation: &Confirmation) -> Result<(), StartError> {
             let home = self.home.path().to_path_buf();
-            self.recorder.start(home, confirmation, PASSPHRASE.into())
+            self.recorder
+                .start(home, confirmation, PASSPHRASE.into(), || ())
         }
 
         fn wait_for(&self, expected: impl Fn(&Status) -> bool) -> Status {
@@ -923,13 +929,33 @@ mod tests {
     }
 
     #[test]
+    fn locks_the_library_before_the_microphone_can_open() {
+        let rig = Rig::new();
+        let start = |confirmation: &Confirmation, passphrase: &str| {
+            let mut opened_before = None;
+            let home = rig.home.path().to_path_buf();
+            let _ = rig
+                .recorder
+                .start(home, confirmation, passphrase.into(), || {
+                    opened_before = Some(rig.times_opened());
+                });
+            opened_before
+        };
+        assert_eq!(start(&rig.answer(false), PASSPHRASE), None);
+        assert_eq!(start(&rig.answer(true), "eleven char"), None);
+        assert!(!rig.recorder.is_active());
+        assert_eq!(start(&rig.answer(true), PASSPHRASE), Some(0));
+        assert!(rig.recorder.is_active());
+    }
+
+    #[test]
     fn a_short_passphrase_leaves_the_prompt_valid() {
         let rig = Rig::new();
         let confirmation = rig.answer(true);
         let home = rig.home.path().to_path_buf();
         assert_eq!(
             rig.recorder
-                .start(home, &confirmation, "eleven char".into()),
+                .start(home, &confirmation, "eleven char".into(), || ()),
             Err(StartError::PassphraseTooShort)
         );
         assert_eq!(rig.times_opened(), 0);

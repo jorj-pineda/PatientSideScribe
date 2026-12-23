@@ -8,6 +8,7 @@ import {
   messages,
   preferredLanguage,
 } from "./i18n";
+import { LibraryPanel } from "./LibraryPanel";
 import { isActive, recordingStatus, type RecordingStatus } from "./recording";
 import { RecordingPanel } from "./RecordingPanel";
 import { type SampleCopy, SampleCopyPanel } from "./SampleCopyPanel";
@@ -61,9 +62,12 @@ export function App() {
           recording={recording}
           onStarted={() => setRecording({ phase: "starting" })}
         />
-        {/* A dialog in the sample could cover the stop button. */}
+        {/* A dialog in either could cover the stop button. */}
         {!active && (
-          <VisitView copy={copy} language={language} onCopyChange={setCopy} />
+          <>
+            <LibraryPanel language={language} />
+            <VisitView copy={copy} language={language} onCopyChange={setCopy} />
+          </>
         )}
       </main>
     </>
