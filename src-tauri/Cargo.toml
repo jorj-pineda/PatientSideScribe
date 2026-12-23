@@ -11,7 +11,20 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+age = { version = "0.13.0", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
 tauri = { version = "2", features = [] }
 
 [dev-dependencies]
-serde_json = "1"
+tempfile = "3.27.0"
+
+# Unoptimized scrypt takes many seconds at the work factor the app uses.
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

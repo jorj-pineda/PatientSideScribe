@@ -38,6 +38,10 @@ in both languages. Keep the app free with optional donations and GitHub Sponsors
       Design unlock, recovery, and backup without an account.
       Verify that patients can find, export, and delete their files on phones.
 - [x] Display a synthetic visit in English and Spanish on macOS.
+- [x] Save, reopen after a restart, and delete one passphrase-encrypted copy of
+      the synthetic visit on macOS. This trial format has fixed profile and
+      visit IDs, no consent record, and no passphrase recovery.
+- [ ] Repeat the encrypted sample workflow on Windows and phones.
 - [ ] Localize consent prompts, settings, and error messages.
 - [ ] Bundle UI assets locally. Restrict webview permissions and native
       network access. Keep model installation separate from visit processing.
