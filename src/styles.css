@@ -10,6 +10,7 @@
   --patient: #8a3d12;
   --notice: #e0f0ee;
   --control-border: #788684;
+  --danger: #a3261d;
 
   background: var(--background);
   color: var(--text);
@@ -30,6 +31,7 @@
     --patient: #f3ae86;
     --notice: #17332f;
     --control-border: #7f8e8b;
+  --danger: #ffb0a6;
   }
 }
 
@@ -146,6 +148,101 @@ h2 {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 1rem;
+}
+
+.copy,
+.copy form fieldset,
+.copy dialog > div {
+  display: grid;
+  gap: 1rem;
+}
+
+.copy,
+.copy dialog {
+  padding: 1rem 1.25rem;
+}
+
+.copy fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.copy .task:empty {
+  display: none;
+}
+
+.copy .message {
+  padding-left: 0.75rem;
+  border-left: 0.25rem solid var(--accent);
+}
+
+.copy .message.error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.copy input,
+.copy button {
+  min-height: 2.75rem;
+  border: 1px solid var(--control-border);
+  border-radius: 0.75rem;
+  font: inherit;
+}
+
+.copy input {
+  width: 100%;
+  padding: 0 0.75rem;
+  background: var(--background);
+  color: var(--text);
+}
+
+.copy button {
+  justify-self: start;
+  padding: 0.375rem 1rem;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.copy button[type="submit"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.copy button.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.copy button:disabled {
+  opacity: 0.6;
+}
+
+.copy :is(input, button, .message):focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.copy dialog {
+  max-width: min(30rem, calc(100% - 2rem));
+  color: var(--text);
+}
+
+.copy dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
 }
 
 .details {

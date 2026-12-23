@@ -8,10 +8,11 @@ import {
   messages,
   preferredLanguage,
 } from "./i18n";
-import type { SampleVisit } from "./visit";
+import { type SampleCopy, SampleCopyPanel } from "./SampleCopyPanel";
 
 export function App() {
   const [language, setLanguage] = useState(() => preferredLanguage(navigator.language));
+  const [copy, setCopy] = useState<SampleCopy>({ status: "checking" });
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -26,7 +27,7 @@ export function App() {
         </div>
         <LanguagePicker language={language} onChange={setLanguage} />
       </header>
-      <VisitView visit={syntheticVisit} language={language} />
+      <VisitView copy={copy} language={language} onCopyChange={setCopy} />
     </>
   );
 }
@@ -57,16 +58,28 @@ function LanguagePicker({
   );
 }
 
-function VisitView({ visit, language }: { visit: SampleVisit; language: Language }) {
+function VisitView({
+  copy,
+  language,
+  onCopyChange,
+}: {
+  copy: SampleCopy;
+  language: Language;
+  onCopyChange: (copy: SampleCopy) => void;
+}) {
   const text = messages[language];
+  const visit = copy.status === "open" ? copy.visit : syntheticVisit;
 
   return (
     <main>
       <h1>{visit.title[language]}</h1>
       <p className="notice">
         <strong>{text.sampleTitle}</strong>
-        {text.sampleNotice}
+        {text.sampleNotice}{" "}
+        {copy.status === "open" ? text.showingCopy : text.showingBundled}
       </p>
+
+      <SampleCopyPanel copy={copy} language={language} onChange={onCopyChange} />
 
       <dl className="card details">
         <div>

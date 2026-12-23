@@ -5,7 +5,8 @@ what happened at a medical appointment. The goal is to let you look up a follow-
 task and replay the moment it came up.
 
 **Status: design and setup, Phase 0.** The desktop preview shows one fictional
-visit in English and Spanish. It cannot record, play audio, or save visits.
+visit in English and Spanish. It can save, reopen, and delete one encrypted copy
+of that visit. It cannot record, play audio, or save real visits.
 We're targeting macOS, Windows, Android, and iPhone. Release dates and device requirements are open.
 The first release will support one patient profile, with the interface,
 consent prompts, and transcription available in English and Spanish.
@@ -17,6 +18,27 @@ Install Node.js 22.12 or newer, stable Rust, and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
 From the PatientSideScribe repository root, run `npm ci` and then `npm run dev`.
 Use the language control to review the sample in English and Spanish.
+
+## Try the encrypted sample copy
+
+1. Under **Encrypted copy**, type a passphrase of at least 12 characters twice
+   and select **Save encrypted copy**.
+2. Quit and restart the app. Type the passphrase and select **Reopen copy**.
+3. Select **Close copy** to return to the bundled sample, or **Delete copy…**
+   to remove the file.
+
+You need the passphrase to reopen the copy. You can still delete it.
+The app does not store the passphrase and has no recovery method yet.
+
+The copy is one file, `visit.age`, in a folder named with a fixed ID under
+`Patient Side Scribe/visits` in your home folder. The app creates the folder
+there because sync services often include Desktop and Documents. Backup software
+may still copy it. The app checks for links and refuses to overwrite an existing file.
+Deletion targets the fixed sample path, so keep other files out of that slot.
+
+The [age](https://github.com/str4d/rage) library encrypts the file with your
+passphrase. Its authors label it beta. This file format is a trial for the
+fictional visit only. Copies must match the bundled sample. Real visits will use a different format.
 
 ## How a visit will work
 
