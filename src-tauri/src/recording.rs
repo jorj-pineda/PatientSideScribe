@@ -1333,6 +1333,46 @@ mod tests {
         assert_eq!(saved.duration_ms, 5000);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_published_segment_survives_directory_sync_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let restricted = fs::Permissions::from_mode(0o300);
+        let probe = tempdir().unwrap();
+        fs::set_permissions(probe.path(), restricted.clone()).unwrap();
+        let privileged = fs::File::open(probe.path()).is_ok();
+        fs::set_permissions(probe.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        if privileged {
+            eprintln!("Skipping directory permission test because this user bypasses mode bits");
+            return;
+        }
+        let rig = Rig::recording();
+        let folder = rig.visits()[0].clone();
+        let permissions = fs::metadata(&folder).unwrap().permissions();
+        fs::set_permissions(&folder, restricted).unwrap();
+        let samples = speech(RATE as usize);
+        rig.hear(0, &samples);
+        rig.recorder.stop();
+        let status = rig.wait_until_ended();
+        fs::set_permissions(&folder, permissions).unwrap();
+        assert!(folder.join("audio-000001.wav.age").is_file());
+        assert!(
+            folder.join("key.age").is_file(),
+            "published audio lost its key"
+        );
+        assert!(folder.join("visit.age").is_file());
+        let Status::Interrupted {
+            reason: Interruption::Storage,
+            saved: Some(saved),
+        } = status
+        else {
+            panic!("{status:?}");
+        };
+        assert_eq!(saved.duration_ms, 1000);
+        assert_eq!(open_visit(&folder).segments, [samples]);
+    }
+
     #[test]
     fn completed_segments_open_without_an_end_record() {
         let rig = Rig::recording();
