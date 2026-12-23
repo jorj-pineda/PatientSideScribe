@@ -1,21 +1,45 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod consent;
 mod sample_copy;
 
 use std::path::Path;
 
+use consent::{AttemptId, Confirmation, ConsentError, ConsentGate, ConsentPrompt, PreviewReceipt};
 use sample_copy::{CopyError, SampleVisit};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 
 fn main() -> tauri::Result<()> {
     tauri::Builder::default()
+        .manage(ConsentGate::default())
         .invoke_handler(tauri::generate_handler![
+            begin_consent_preview,
+            confirm_consent_preview,
+            cancel_consent_preview,
             has_sample_copy,
             save_sample_copy,
             reopen_sample_copy,
             delete_sample_copy
         ])
         .run(tauri::generate_context!())
+}
+
+#[tauri::command]
+fn begin_consent_preview(gate: State<'_, ConsentGate>) -> Result<ConsentPrompt, ConsentError> {
+    gate.begin()
+}
+
+#[tauri::command]
+fn confirm_consent_preview(
+    gate: State<'_, ConsentGate>,
+    confirmation: Confirmation,
+) -> Result<PreviewReceipt, ConsentError> {
+    gate.confirm(&confirmation)
+}
+
+#[tauri::command]
+fn cancel_consent_preview(gate: State<'_, ConsentGate>, attempt_id: AttemptId) {
+    gate.cancel(&attempt_id);
 }
 
 #[tauri::command]

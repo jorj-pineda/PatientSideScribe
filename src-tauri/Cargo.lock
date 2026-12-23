@@ -2610,6 +2610,7 @@ name = "patient-side-scribe"
 version = "0.1.0"
 dependencies = [
  "age",
+ "getrandom 0.4.4",
  "serde",
  "serde_json",
  "tauri",

@@ -1,3 +1,4 @@
+import type { ConsentError } from "./consent";
 import type { CopyError } from "./sample-copy";
 
 export const languages = ["en", "es"] as const;
@@ -36,6 +37,31 @@ type CopyMessages = {
   successes: Record<Extract<CopyMessage, { kind: "success" }>["key"], string>;
 };
 
+/**
+ * Identifies the prompt wording in both languages. Change it here and in
+ * `src-tauri/src/consent.rs` whenever that wording changes.
+ */
+export const consentPromptVersion = "preview-1";
+
+type ConsentMessages = {
+  heading: string;
+  about: string;
+  open: string;
+  title: string;
+  previewTitle: string;
+  previewNotice: string;
+  ask: string;
+  suggestion: string;
+  script: string;
+  refusal: string;
+  acknowledgment: string;
+  cancel: string;
+  confirm: string;
+  canceled: string;
+  confirmed: (time: string, promptVersion: string) => string;
+  errors: Record<ConsentError, string>;
+};
+
 type Messages = {
   language: string;
   sampleTitle: string;
@@ -48,6 +74,7 @@ type Messages = {
   speakers: { clinician: string; patient: string };
   showingBundled: string;
   showingCopy: string;
+  consent: ConsentMessages;
   copy: CopyMessages;
 };
 
@@ -65,6 +92,36 @@ export const messages: Record<Language, Messages> = {
     speakers: { clinician: "Clinician", patient: "Patient" },
     showingBundled: "You’re viewing the sample that comes with the app.",
     showingCopy: "You’re viewing the encrypted copy you reopened.",
+    consent: {
+      heading: "Asking to record",
+      about:
+        "Preview the question the app will ask before every recording. The preview does not record, use the microphone, or save your answer.",
+      open: "Preview consent prompt",
+      title: "Ask everyone before you record",
+      previewTitle: "This is a preview",
+      previewNotice:
+        "No recording will start. The app will not use the microphone or save your consent. Answer as you would at a real visit.",
+      ask: "Ask each person out loud, including your clinician. Include anyone on the phone or on video.",
+      suggestion: "You could say:",
+      script:
+        "“I’d like to record this visit to help me remember it. Is that okay with everyone?”",
+      refusal: "If anyone says no, or you are not sure, choose “Do not record.”",
+      acknowledgment: "I asked everyone, and each person said yes.",
+      cancel: "Do not record",
+      confirm: "Confirm everyone agreed",
+      canceled:
+        "You closed the prompt without confirming consent. Nothing was recorded or saved.",
+      confirmed: (time, promptVersion) =>
+        `Preview confirmed on ${time}. Prompt version: ${promptVersion}. Nothing was recorded or saved. This confirmation cannot start a recording.`,
+      errors: {
+        notPending:
+          "That prompt is no longer active, so consent was not confirmed. Open the prompt again.",
+        notAcknowledged:
+          "You did not confirm that everyone agreed. Open the prompt again when you are ready.",
+        unavailable:
+          "Something went wrong, so consent was not confirmed. Open the prompt again.",
+      },
+    },
     copy: {
       heading: "Encrypted copy",
       about:
@@ -125,6 +182,36 @@ export const messages: Record<Language, Messages> = {
     speakers: { clinician: "Profesional de salud", patient: "Paciente" },
     showingBundled: "Está viendo el ejemplo que viene con la aplicación.",
     showingCopy: "Está viendo la copia cifrada que volvió a abrir.",
+    consent: {
+      heading: "Pedir permiso para grabar",
+      about:
+        "Vea la pregunta que la aplicación hará antes de cada grabación. La vista previa no graba, no usa el micrófono y no guarda su respuesta.",
+      open: "Ver la solicitud de consentimiento",
+      title: "Pregunte a todos antes de grabar",
+      previewTitle: "Esta es una vista previa",
+      previewNotice:
+        "No se iniciará ninguna grabación. La aplicación no usará el micrófono ni guardará su consentimiento. Responda como lo haría en una consulta real.",
+      ask: "Pregunte en voz alta a cada persona, incluido su profesional de salud. Incluya a quienes participen por teléfono o por video.",
+      suggestion: "Puede decir:",
+      script:
+        "«Me gustaría grabar esta consulta para recordarla mejor. ¿Están todos de acuerdo?»",
+      refusal: "Si alguien dice que no, o si tiene dudas, elija «No grabar».",
+      acknowledgment: "Pregunté a todos y cada persona dijo que sí.",
+      cancel: "No grabar",
+      confirm: "Confirmar que todos aceptaron",
+      canceled:
+        "Cerró la solicitud sin confirmar el consentimiento. No se grabó ni se guardó nada.",
+      confirmed: (time, promptVersion) =>
+        `Vista previa confirmada el ${time}. Versión de la solicitud: ${promptVersion}. No se grabó ni se guardó nada. Esta confirmación no puede iniciar una grabación.`,
+      errors: {
+        notPending:
+          "Esa solicitud ya no está activa, así que el consentimiento no se confirmó. Abra la solicitud de nuevo.",
+        notAcknowledged:
+          "No confirmó que todos aceptaron. Abra la solicitud de nuevo cuando quiera.",
+        unavailable:
+          "Algo salió mal, así que el consentimiento no se confirmó. Abra la solicitud de nuevo.",
+      },
+    },
     copy: {
       heading: "Copia cifrada",
       about:
