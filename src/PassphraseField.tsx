@@ -5,11 +5,13 @@ export function PassphraseField({
   label,
   hint,
   autoComplete,
+  autoFocus,
 }: {
   name: string;
   label: string;
   hint?: string;
   autoComplete: "new-password" | "current-password";
+  autoFocus?: boolean;
 }) {
   const id = useId();
   return (
@@ -20,6 +22,7 @@ export function PassphraseField({
         name={name}
         type="password"
         autoComplete={autoComplete}
+        autoFocus={autoFocus}
         aria-describedby={hint && `${id}-hint`}
       />
       {hint && (

@@ -1,47 +1,53 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod consent;
+mod library;
 mod microphone;
+mod playback;
 mod private_files;
 mod recording;
 mod sample_copy;
+mod saved_visits;
+mod speaker;
 mod visit_folder;
 
 use std::path::Path;
 
 use consent::{AttemptId, Confirmation, ConsentPrompt};
+use library::Library;
 use microphone::SystemMicrophone;
+use playback::Playback;
 use recording::{Interruption, Recorder, StartError, Status};
 use sample_copy::{CopyError, SampleVisit};
+use saved_visits::{LibraryError, Listing, VisitDetails, VisitId};
+use speaker::SystemSpeaker;
 use tauri::{
     webview::{PageLoadEvent, PermissionResponse},
-    AppHandle, Manager, RunEvent, State, WindowEvent,
+    AppHandle, Manager, RunEvent, Runtime, State, WindowEvent,
 };
 
 fn main() -> tauri::Result<()> {
     let builder = tauri::Builder::default()
         .manage(Recorder::new(SystemMicrophone))
+        .manage(Library::new(SystemSpeaker))
         // The webview would otherwise get the microphone without asking Rust.
         .on_permission_request(|_, _| PermissionResponse::Deny)
-        // A new page has lost track of the recording and any open prompt.
+        // A new page has lost track of the recording, any open prompt, and the
+        // unlocked visit.
         .on_page_load(|webview, page| {
             if page.event() == PageLoadEvent::Started {
-                let recorder = webview.state::<Recorder>();
-                recorder.interrupt(Interruption::Reloaded);
+                end_all(webview, Interruption::Reloaded);
             }
         })
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
-                let recorder = window.state::<Recorder>();
-                recorder.interrupt(Interruption::AppClosed);
+                end_all(window, Interruption::AppClosed);
             }
         });
     // Without a page there is no stop control.
     #[cfg(target_os = "macos")]
-    let builder = builder.on_web_content_process_terminate(|webview| {
-        let recorder = webview.state::<Recorder>();
-        recorder.interrupt(Interruption::Unexpected);
-    });
+    let builder = builder
+        .on_web_content_process_terminate(|webview| end_all(webview, Interruption::Unexpected));
 
     builder
         .invoke_handler(tauri::generate_handler![
@@ -50,6 +56,14 @@ fn main() -> tauri::Result<()> {
             start_recording,
             stop_recording,
             recording_status,
+            list_visits,
+            unlock_visit,
+            lock_visit,
+            delete_visit,
+            play_visit,
+            pause_visit,
+            seek_visit,
+            playback_status,
             has_sample_copy,
             save_sample_copy,
             reopen_sample_copy,
@@ -58,14 +72,25 @@ fn main() -> tauri::Result<()> {
         .build(tauri::generate_context!())?
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                app.state::<Library>().lock();
                 app.state::<Recorder>().shut_down();
             }
         });
     Ok(())
 }
 
+fn end_all<R: Runtime>(app: &impl Manager<R>, reason: Interruption) {
+    app.state::<Recorder>().interrupt(reason);
+    app.state::<Library>().lock();
+}
+
 #[tauri::command]
-fn begin_recording_consent(recorder: State<'_, Recorder>) -> Result<ConsentPrompt, StartError> {
+fn begin_recording_consent(
+    recorder: State<'_, Recorder>,
+    library: State<'_, Library>,
+) -> Result<ConsentPrompt, StartError> {
+    // The prompt covers the pause button.
+    library.pause();
     recorder.begin_consent()
 }
 
@@ -78,6 +103,7 @@ fn cancel_recording_consent(recorder: State<'_, Recorder>, attempt_id: AttemptId
 fn start_recording(
     app: AppHandle,
     recorder: State<'_, Recorder>,
+    library: State<'_, Library>,
     confirmation: Confirmation,
     passphrase: String,
 ) -> Result<(), StartError> {
@@ -85,7 +111,7 @@ fn start_recording(
         .path()
         .home_dir()
         .map_err(|_| StartError::Consent(consent::ConsentError::Unavailable))?;
-    recorder.start(home, &confirmation, passphrase.into())
+    recorder.start(home, &confirmation, passphrase.into(), || library.lock())
 }
 
 // Off the main thread because closing a device can take a moment.
@@ -97,6 +123,65 @@ fn stop_recording(recorder: State<'_, Recorder>) {
 #[tauri::command]
 fn recording_status(recorder: State<'_, Recorder>) -> Status {
     recorder.status()
+}
+
+// The library commands wait for disks, passphrase checks, and audio devices.
+#[tauri::command(async)]
+fn list_visits(app: AppHandle, recorder: State<'_, Recorder>) -> Result<Listing, LibraryError> {
+    if recorder.is_active() {
+        return Err(LibraryError::Recording);
+    }
+    let home = app.path().home_dir().map_err(|_| LibraryError::Storage)?;
+    saved_visits::list(&home)
+}
+
+#[tauri::command(async)]
+fn unlock_visit(
+    app: AppHandle,
+    recorder: State<'_, Recorder>,
+    library: State<'_, Library>,
+    visit_id: VisitId,
+    passphrase: String,
+) -> Result<VisitDetails, LibraryError> {
+    let home = app.path().home_dir().map_err(|_| LibraryError::Storage)?;
+    library.unlock(&home, &visit_id, passphrase.into(), || recorder.is_active())
+}
+
+#[tauri::command(async)]
+fn lock_visit(library: State<'_, Library>) {
+    library.lock();
+}
+
+#[tauri::command(async)]
+fn delete_visit(library: State<'_, Library>, visit_id: VisitId) -> Result<(), LibraryError> {
+    library.delete(&visit_id)
+}
+
+#[tauri::command(async)]
+fn play_visit(library: State<'_, Library>, visit_id: VisitId) -> Result<Playback, LibraryError> {
+    library.play(&visit_id)
+}
+
+#[tauri::command(async)]
+fn pause_visit(library: State<'_, Library>) {
+    library.pause();
+}
+
+#[tauri::command(async)]
+fn seek_visit(
+    library: State<'_, Library>,
+    visit_id: VisitId,
+    position_ms: u64,
+) -> Result<Playback, LibraryError> {
+    library.seek(&visit_id, position_ms)
+}
+
+#[tauri::command(async)]
+fn playback_status(
+    library: State<'_, Library>,
+    visit_id: VisitId,
+) -> Result<Playback, LibraryError> {
+    library.status(&visit_id)
 }
 
 #[tauri::command]

@@ -132,6 +132,14 @@ pub fn random_id() -> Result<String, getrandom::Error> {
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
+#[cfg(test)]
+pub fn confirmed_receipt() -> ConsentReceipt {
+    ConsentReceipt {
+        confirmed_at_unix_ms: 1_900_000_000_000,
+        prompt_version: PROMPT_VERSION,
+    }
+}
+
 fn unix_ms() -> Result<u64, ConsentError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

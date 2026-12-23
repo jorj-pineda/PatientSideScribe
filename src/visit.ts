@@ -19,3 +19,5 @@ export function clock(totalSeconds: number) {
   const seconds = pad(totalSeconds % 60);
   return hours > 0 ? `${hours}:${pad(minutes)}:${seconds}` : `${minutes}:${seconds}`;
 }
+
+export const clockMs = (milliseconds: number) => clock(Math.floor(milliseconds / 1000));

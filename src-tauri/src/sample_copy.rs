@@ -4,16 +4,16 @@
 
 use std::{
     fs::{self, File},
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
 };
 
-use age::{scrypt, secrecy::SecretString, DecryptError};
+use age::secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
 use crate::private_files::{
-    create_folders, encrypt_with_passphrase, entry_is, is_long_enough, write_new, PathError,
-    VISITS, WORK_FACTOR,
+    create_folders, decrypt_with_passphrase, encrypt_with_passphrase, entry_is, is_long_enough,
+    read_limited, write_new, PathError, UnlockError, VISITS,
 };
 
 const SAMPLE_JSON: &str = include_str!("../../fixtures/synthetic-visit.json");
@@ -34,8 +34,6 @@ pub enum CopyError {
     PassphraseTooShort,
     AlreadySaved,
     NotSaved,
-    /// The passphrase is wrong or the key section of the file was changed.
-    /// The two cases are indistinguishable.
     CannotUnlock,
     Unreadable,
     /// A link or an unexpected kind of file sits where the copy belongs.
@@ -54,6 +52,15 @@ impl From<PathError> for CopyError {
         match error {
             PathError::Unsafe => Self::UnsafeLocation,
             PathError::Storage => Self::Storage,
+        }
+    }
+}
+
+impl From<UnlockError> for CopyError {
+    fn from(error: UnlockError) -> Self {
+        match error {
+            UnlockError::CannotUnlock => Self::CannotUnlock,
+            UnlockError::Unreadable => Self::Unreadable,
         }
     }
 }
@@ -122,13 +129,8 @@ pub fn save(home: &Path, passphrase: SecretString) -> Result<(), CopyError> {
 
 pub fn reopen(home: &Path, passphrase: SecretString) -> Result<SampleVisit, CopyError> {
     let path = find(home)?.ok_or(CopyError::NotSaved)?;
-    let mut ciphertext = Vec::new();
-    File::open(path)?
-        .take(MAX_FILE_BYTES + 1)
-        .read_to_end(&mut ciphertext)?;
-    if ciphertext.len() as u64 > MAX_FILE_BYTES {
-        return Err(CopyError::Unreadable);
-    }
+    let ciphertext =
+        read_limited(&File::open(path)?, MAX_FILE_BYTES)?.ok_or(CopyError::Unreadable)?;
     decrypt(&ciphertext, passphrase)
 }
 
@@ -157,14 +159,7 @@ fn encrypt(visit: SampleVisit, passphrase: SecretString) -> Result<Vec<u8>, Copy
 }
 
 fn decrypt(ciphertext: &[u8], passphrase: SecretString) -> Result<SampleVisit, CopyError> {
-    let mut identity = scrypt::Identity::new(passphrase);
-    identity.set_max_work_factor(WORK_FACTOR);
-    let plaintext = age::decrypt(&identity, ciphertext).map_err(|error| match error {
-        DecryptError::DecryptionFailed
-        | DecryptError::KeyDecryptionFailed
-        | DecryptError::NoMatchingKeys => CopyError::CannotUnlock,
-        _ => CopyError::Unreadable,
-    })?;
+    let plaintext = decrypt_with_passphrase(passphrase, ciphertext)?;
     let payload: Payload = serde_json::from_slice(&plaintext).map_err(|_| CopyError::Unreadable)?;
     let expected = (FORMAT, VERSION, PROFILE_ID, VISIT_ID);
     let found = (
@@ -198,6 +193,7 @@ fn find(home: &Path) -> Result<Option<PathBuf>, CopyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use age::scrypt;
     use tempfile::{tempdir, TempDir};
 
     const PASSPHRASE: &str = "pretend hiccup diary";

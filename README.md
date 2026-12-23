@@ -6,9 +6,10 @@ task and replay the moment it came up.
 
 **Status: early development, Phase 1.** The desktop app can record a visit in
 English or Spanish after you confirm that everyone agreed. It saves the audio in
-an encrypted folder. It cannot play, list, or delete recordings yet, and it does
-not transcribe. It also shows one fictional visit. Recording has been tested only
-with synthetic audio, so do not rely on it for a real appointment.
+an encrypted folder. You can list, play, and delete those recordings in the app.
+It does not transcribe yet. It also shows one fictional visit. Recording and
+playback have been tested only with synthetic audio, so do not rely on the app for
+a real appointment.
 We're targeting macOS, Windows, Android, and iPhone. Release dates and device requirements are open.
 The first release will support one patient profile, with the interface,
 consent prompts, and transcription available in English and Spanish.
@@ -43,7 +44,32 @@ the reason if it is still open. It never restarts by itself. You have to ask
 everyone again. A crash can lose the current five-second segment and any
 audio still waiting to be written.
 
-### Find and open your recordings
+### Play or delete a recording
+
+1. Find it under **Your recordings**, newest first. The app does not list
+   recordings while it records.
+2. Select **Unlock…** and type the passphrase you chose for that recording.
+   The date and length shown before that are estimates from file dates and names.
+3. Select **Play**. Playback never starts by itself. Move with the slider or
+   the 10-second buttons.
+4. Select **Lock recording** when you are done. The app also locks it when you
+   unlock another one, start recording, reload or close the window, or delete it.
+   It does not lock after a period of inactivity.
+
+To delete it, unlock it, select **Delete recording…**, and confirm. The app deletes
+the recording files, unfinished segments, and Finder’s hidden metadata file
+if present. It refuses to delete a folder containing unexpected items.
+Recordings require a local filesystem that supports file locking.
+
+The app says when a recording was interrupted, has no end record, or is missing
+audio files. It checks the rest of the audio as it plays. If a part is missing or
+damaged, playback stops there and offers to skip it. Playback stops when
+the audio driver reports an output change. Pause before unplugging headphones.
+
+The app keeps decrypted audio in memory and never writes it to a file. The key and
+the audio stay in the Rust side of the app, and the interface receives neither.
+
+### Where recordings are stored
 
 Each recording is a folder with a random name under
 `Patient Side Scribe/visits` in your home folder.
@@ -55,7 +81,7 @@ Each recording is a folder with a random name under
 | `audio-000001.wav.age`, … | Up to five seconds of audio each, in order |
 | `end.age` | How the recording ended and its length. Missing after a crash |
 
-The app cannot play these files yet. You can open them with
+You can also open the files without the app, with
 [age](https://github.com/FiloSottile/age) 1.3 or newer. On macOS with Homebrew,
 run `brew install age`. Then open Terminal in the recording's folder and run these
 commands. They ask for your passphrase once. This writes **unencrypted audio**
@@ -78,7 +104,9 @@ done
 The new WAV files are not encrypted. Anyone who can use your computer can play
 them, and a sync or backup service may copy them. Delete them when you are done.
 
-To remove a recording, move its folder to the Trash. Delete only that folder
+If a recording does not unlock, for example because you forgot the passphrase,
+the app cannot delete it.
+Move its folder to the Trash instead. Delete only that folder
 from the Trash when you are ready. Copies
 made by backup software stay. Losing `key.age` makes the whole recording
 unreadable, so keep the folder together if you move it.
@@ -87,11 +115,12 @@ unreadable, so keep the folder together if you move it.
 
 - Other people can see when you recorded and about how long from file dates,
   names, and sizes. The contents are encrypted.
-- The app does not detect a renamed or removed audio file. Compare the files with
-  the count in `end.age`.
+- The app detects missing audio files, but not two full-length files from the same
+  recording that someone swapped. After a crash there is no end record, so it also
+  cannot tell whether files are missing from the end.
 - The app records the system's default microphone as mono WAV at that
   microphone's own rate. One hour at 48 kHz takes about 350 MB.
-- Nobody has tested recording on Windows, Linux, or phones, or through sleep,
+- Nobody has tested recording or playback on Windows, Linux, or phones, or through sleep,
   screen lock, a full disk, or a disconnected microphone on real hardware.
 
 ## Try the encrypted sample copy

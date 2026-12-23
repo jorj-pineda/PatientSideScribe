@@ -8,6 +8,9 @@
 //! Everything except `key.age` is encrypted to that identity's public half, so
 //! recording needs neither the passphrase nor the secret key in memory. Files
 //! are written once and never changed.
+//!
+//! Whoever records or opens a visit holds an exclusive lock on its `key.age`.
+//! The operating system drops the lock if the app crashes.
 
 use std::{
     fs::{self, File},
@@ -19,7 +22,7 @@ use age::{
     pq,
     secrecy::{ExposeSecret, SecretString},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     consent::{random_id, ConsentReceipt},
@@ -29,44 +32,52 @@ use crate::{
     recording::Interruption,
 };
 
-const VERSION: u32 = 1;
+pub const VERSION: u32 = 1;
 
 /// The one patient profile this version supports.
-const PROFILE_ID: &str = "0f6d1b52-93c7-4d0e-8a41-5e7c2f9b6d38";
+pub const PROFILE_ID: &str = "0f6d1b52-93c7-4d0e-8a41-5e7c2f9b6d38";
 
-const KEY_FILE: &str = "key.age";
-const VISIT_FILE: &str = "visit.age";
-const END_FILE: &str = "end.age";
+pub const VISIT_FORMAT: &str = "patient-side-scribe-visit";
+pub const END_FORMAT: &str = "patient-side-scribe-recording-end";
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VisitRecord<'a> {
-    format: &'static str,
-    version: u32,
-    profile_id: &'static str,
-    visit_id: &'a str,
-    consent: ConsentRecord,
+pub const KEY_FILE: &str = "key.age";
+pub const VISIT_FILE: &str = "visit.age";
+pub const END_FILE: &str = "end.age";
+pub const PARTIAL_SUFFIX: &str = ".partial";
+
+/// Every audio file except the last holds exactly this much. A crash can lose
+/// the segment in progress and any samples still queued.
+pub const SEGMENT_SECONDS: usize = 5;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VisitRecord<'a> {
+    pub format: &'a str,
+    pub version: u32,
+    pub profile_id: &'a str,
+    pub visit_id: &'a str,
+    pub consent: ConsentRecord<'a>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConsentRecord {
-    confirmed_at_unix_ms: u64,
-    prompt_version: &'static str,
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConsentRecord<'a> {
+    pub confirmed_at_unix_ms: u64,
+    pub prompt_version: &'a str,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct EndRecord<'a> {
-    format: &'static str,
-    version: u32,
-    visit_id: &'a str,
-    segments: u32,
+pub struct EndRecord<'a> {
+    pub format: &'a str,
+    pub version: u32,
+    pub visit_id: &'a str,
+    pub segments: u32,
     #[serde(flatten)]
-    summary: &'a Summary,
+    pub summary: Summary,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     /// `None` when the patient stopped the recording.
@@ -80,6 +91,9 @@ pub struct VisitFolder {
     id: String,
     recipient: pq::Recipient,
     segments: u32,
+    /// Keeps the library, in this app or a second copy of it, away from the
+    /// visit while it is being recorded.
+    lock: Option<File>,
 }
 
 impl VisitFolder {
@@ -100,17 +114,21 @@ impl VisitFolder {
 
         let path = create_folders(home, &VISITS)?.join(&id);
         create_folder(&path)?;
-        let folder = Self {
+        let mut folder = Self {
             path,
             id,
             recipient: identity.to_public(),
             segments: 0,
+            lock: None,
         };
         let saved = folder.write(KEY_FILE, &locked_key).and_then(|()| {
+            let key = File::open(folder.path.join(KEY_FILE))?;
+            key.try_lock().map_err(|_| PathError::Storage)?;
+            folder.lock = Some(key);
             folder.write_json(
                 VISIT_FILE,
                 &VisitRecord {
-                    format: "patient-side-scribe-visit",
+                    format: VISIT_FORMAT,
                     version: VERSION,
                     profile_id: PROFILE_ID,
                     visit_id: &folder.id,
@@ -140,16 +158,16 @@ impl VisitFolder {
 
     pub fn write_segment(&mut self, sample_rate: u32, samples: &[i16]) -> Result<(), PathError> {
         let wav = wav(sample_rate, samples).map_err(|_| PathError::Storage)?;
-        self.write_encrypted(&format!("audio-{:06}.wav.age", self.segments + 1), &wav)?;
+        self.write_encrypted(&audio_file(self.segments + 1), &wav)?;
         self.segments += 1;
         Ok(())
     }
 
-    pub fn finish(&self, summary: &Summary) -> Result<(), PathError> {
+    pub fn finish(&self, summary: Summary) -> Result<(), PathError> {
         self.write_json(
             END_FILE,
             &EndRecord {
-                format: "patient-side-scribe-recording-end",
+                format: END_FORMAT,
                 version: VERSION,
                 visit_id: &self.id,
                 segments: self.segments,
@@ -160,7 +178,8 @@ impl VisitFolder {
 
     /// Removes a folder that never received audio. Leaves anything else that
     /// someone put there.
-    pub fn discard(self) {
+    pub fn discard(mut self) {
+        self.lock = None;
         for file in [KEY_FILE, VISIT_FILE] {
             let _ = fs::remove_file(self.path.join(file));
         }
@@ -180,13 +199,18 @@ impl VisitFolder {
 
     /// A file gets its final name only once it is complete and on disk.
     fn write(&self, name: &str, ciphertext: &[u8]) -> Result<(), PathError> {
-        let partial = self.path.join(format!("{name}.partial"));
+        let partial = self.path.join(format!("{name}{PARTIAL_SUFFIX}"));
         write_new(&partial, ciphertext)?;
         fs::rename(&partial, self.path.join(name))?;
         #[cfg(unix)]
         File::open(&self.path)?.sync_all()?;
         Ok(())
     }
+}
+
+/// Audio files count up from 1.
+pub fn audio_file(number: u32) -> String {
+    format!("audio-{number:06}.wav.age")
 }
 
 fn wav(sample_rate: u32, samples: &[i16]) -> hound::Result<Vec<u8>> {

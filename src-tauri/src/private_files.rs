@@ -3,15 +3,15 @@
 //! or replacing files.
 
 use std::{
-    fs::{self, DirBuilder, OpenOptions},
-    io::{self, Write},
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
 use age::{
     scrypt,
     secrecy::{ExposeSecret, SecretString},
-    EncryptError,
+    DecryptError, EncryptError,
 };
 
 /// Folders from the home folder down to the visits. Desktop and Documents are
@@ -48,6 +48,36 @@ pub fn encrypt_with_passphrase(
     let mut recipient = scrypt::Recipient::new(passphrase);
     recipient.set_work_factor(WORK_FACTOR);
     age::encrypt(&recipient, plaintext)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnlockError {
+    /// The passphrase is wrong or the key section of the file was changed.
+    /// The two cases are indistinguishable.
+    CannotUnlock,
+    Unreadable,
+}
+
+/// Refuses a file that asks for more scrypt work than this app ever uses.
+pub fn decrypt_with_passphrase(
+    passphrase: SecretString,
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, UnlockError> {
+    let mut identity = scrypt::Identity::new(passphrase);
+    identity.set_max_work_factor(WORK_FACTOR);
+    age::decrypt(&identity, ciphertext).map_err(|error| match error {
+        DecryptError::DecryptionFailed
+        | DecryptError::KeyDecryptionFailed
+        | DecryptError::NoMatchingKeys => UnlockError::CannotUnlock,
+        _ => UnlockError::Unreadable,
+    })
+}
+
+/// `Ok(None)` means the file is larger than `limit`.
+pub fn read_limited(file: &File, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
 /// `Ok(false)` means nothing is there. The check does not follow links, so a
