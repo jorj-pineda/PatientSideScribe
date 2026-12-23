@@ -235,7 +235,7 @@ export const messages: Record<Language, Messages> = {
     library: {
       heading: "Your recordings",
       about:
-        "Each recording needs the passphrase you chose for it. Only one can be unlocked at a time.",
+        "Each recording needs the passphrase you chose for it. Only one can be unlocked at a time. It locks by itself after 5 minutes unless you play it or use its playback controls.",
       estimates:
         "While a recording is locked, its date and length are estimates from file dates and names. They can be wrong.",
       empty: "There are no recordings in the visits folder.",
@@ -454,7 +454,7 @@ export const messages: Record<Language, Messages> = {
     library: {
       heading: "Sus grabaciones",
       about:
-        "Cada grabación necesita la frase de contraseña que usted eligió para ella. Solo una puede estar desbloqueada a la vez.",
+        "Cada grabación necesita la frase de contraseña que usted eligió para ella. Solo una puede estar desbloqueada a la vez. Se bloquea sola a los 5 minutos si no la reproduce ni usa los controles de reproducción.",
       estimates:
         "Mientras una grabación está bloqueada, su fecha y duración son estimaciones según las fechas y los nombres de los archivos. Pueden ser incorrectas.",
       empty: "No hay grabaciones en la carpeta de consultas.",

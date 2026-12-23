@@ -3,7 +3,12 @@
 
 use std::{
     path::Path,
-    sync::{Mutex, MutexGuard, PoisonError, TryLockError},
+    sync::{
+        mpsc::{self, RecvTimeoutError, Sender},
+        Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak,
+    },
+    thread,
+    time::{Duration, Instant, SystemTime},
 };
 
 use age::secrecy::SecretString;
@@ -13,47 +18,139 @@ use crate::{
     saved_visits::{LibraryError, UnlockedVisit, VisitDetails, VisitId},
 };
 
+const IDLE_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// Timed waits can pause during sleep. Recheck the wall clock soon after wake.
+const WATCH_INTERVAL: Duration = Duration::from_secs(1);
+
 pub struct Library {
     speaker: Box<dyn Speaker>,
     /// One passphrase check at a time, because each needs 256 MiB.
     unlocking: Mutex<()>,
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    clock: Box<dyn Fn() -> Moment + Send + Sync>,
     state: Mutex<State>,
+}
+
+/// `Instant` can stand still while the computer sleeps, and the patient can
+/// change the system time.
+#[derive(Clone, Copy)]
+struct Moment {
+    awake: Instant,
+    wall: SystemTime,
+}
+
+impl Moment {
+    fn now() -> Self {
+        Self {
+            awake: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+
+    fn since(self, earlier: Self) -> Duration {
+        let awake = self.awake.saturating_duration_since(earlier.awake);
+        let wall = self.wall.duration_since(earlier.wall);
+        awake.max(wall.unwrap_or_default())
+    }
 }
 
 #[derive(Default)]
 struct State {
     /// Goes up with every lock, so an unlock that was overtaken is thrown away.
     generation: u64,
-    player: Option<Player>,
+    session: Option<Session>,
+}
+
+struct Session {
+    player: Player,
+    last_active: Moment,
+    last_position_samples: u64,
+    _watchdog_keepalive: Sender<()>,
+}
+
+impl Session {
+    fn touch(&mut self, now: Moment) {
+        self.last_position_samples = self.player.position_samples();
+        self.last_active = now;
+    }
 }
 
 impl State {
     /// Silences playback before it returns.
     fn lock(&mut self) -> Option<UnlockedVisit> {
         self.generation += 1;
-        self.player.take().and_then(Player::into_visit)
+        self.session
+            .take()
+            .and_then(|session| session.player.into_visit())
     }
 
-    fn player(&mut self, id: &VisitId) -> Result<&mut Player, LibraryError> {
-        self.player
+    fn check_idle_time(&mut self, now: Moment) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if now.since(session.last_active) >= IDLE_LIMIT {
+            self.lock();
+        } else if session.player.position_samples() != session.last_position_samples {
+            session.touch(now);
+        }
+    }
+
+    fn session(&mut self, id: &VisitId) -> Result<&mut Session, LibraryError> {
+        self.session
             .as_mut()
-            .filter(|player| player.details().id == *id)
+            .filter(|session| session.player.details().id == *id)
             .ok_or(LibraryError::Locked)
     }
 }
 
+impl Shared {
+    fn state_after_expiry(&self) -> MutexGuard<'_, State> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.check_idle_time((self.clock)());
+        state
+    }
+}
+
+fn spawn_auto_lock(shared: Weak<Shared>) -> std::io::Result<Sender<()>> {
+    let (session, ended) = mpsc::channel();
+    thread::Builder::new()
+        .name("auto-lock".into())
+        .spawn(move || {
+            while ended.recv_timeout(WATCH_INTERVAL) == Err(RecvTimeoutError::Timeout) {
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                drop(shared.state_after_expiry());
+            }
+        })?;
+    Ok(session)
+}
+
 impl Library {
     pub fn new(speaker: impl Speaker + 'static) -> Self {
+        Self::with_clock(speaker, Moment::now)
+    }
+
+    fn with_clock(
+        speaker: impl Speaker + 'static,
+        clock: impl Fn() -> Moment + Send + Sync + 'static,
+    ) -> Self {
         Self {
             speaker: Box::new(speaker),
             unlocking: Mutex::default(),
-            state: Mutex::default(),
+            shared: Arc::new(Shared {
+                clock: Box::new(clock),
+                state: Mutex::default(),
+            }),
         }
     }
 
     /// Stops playback, forgets the key, and cancels an unlock in progress.
     pub fn lock(&self) {
-        self.state().lock();
+        self.shared.state_after_expiry().lock();
     }
 
     /// Locks the current visit, then unlocks this one. It starts paused.
@@ -73,7 +170,7 @@ impl Library {
             Err(TryLockError::WouldBlock) => return Err(LibraryError::Busy),
         };
         let generation = {
-            let mut state = self.state();
+            let mut state = self.shared.state_after_expiry();
             state.lock();
             state.generation
         };
@@ -82,48 +179,61 @@ impl Library {
         }
         let visit = UnlockedVisit::unlock(home, id, passphrase)?;
 
-        let mut state = self.state();
+        let mut state = self.shared.state_after_expiry();
         if state.generation != generation {
             return Err(LibraryError::Locked);
         }
         let details = visit.details().clone();
-        state.player = Some(Player::new(visit));
+        state.session = Some(Session {
+            player: Player::new(visit),
+            last_active: (self.shared.clock)(),
+            last_position_samples: 0,
+            _watchdog_keepalive: spawn_auto_lock(Arc::downgrade(&self.shared))?,
+        });
         Ok(details)
     }
 
     pub fn play(&self, id: &VisitId) -> Result<Playback, LibraryError> {
-        let mut state = self.state();
-        let player = state.player(id)?;
-        player.play(&*self.speaker);
-        Ok(player.status())
+        self.control(id, |player| player.play(&*self.speaker))
     }
 
     pub fn seek(&self, id: &VisitId, position_ms: u64) -> Result<Playback, LibraryError> {
-        let mut state = self.state();
-        let player = state.player(id)?;
-        player.seek(position_ms, &*self.speaker);
-        Ok(player.status())
+        self.control(id, |player| player.seek(position_ms, &*self.speaker))
+    }
+
+    fn control(
+        &self,
+        id: &VisitId,
+        action: impl FnOnce(&mut Player),
+    ) -> Result<Playback, LibraryError> {
+        let mut state = self.shared.state_after_expiry();
+        let session = state.session(id)?;
+        action(&mut session.player);
+        session.touch((self.shared.clock)());
+        Ok(session.player.status())
     }
 
     pub fn pause(&self) {
-        if let Some(player) = &mut self.state().player {
-            player.pause();
+        if let Some(session) = &mut self.shared.state_after_expiry().session {
+            session.player.pause();
+            session.touch((self.shared.clock)());
         }
     }
 
     pub fn status(&self, id: &VisitId) -> Result<Playback, LibraryError> {
-        Ok(self.state().player(id)?.status())
+        Ok(self
+            .shared
+            .state_after_expiry()
+            .session(id)?
+            .player
+            .status())
     }
 
     /// Deletes the unlocked visit. It ends up locked even if that fails.
     pub fn delete(&self, id: &VisitId) -> Result<(), LibraryError> {
-        let mut state = self.state();
-        state.player(id)?;
+        let mut state = self.shared.state_after_expiry();
+        state.session(id)?;
         state.lock().ok_or(LibraryError::Locked)?.delete()
-    }
-
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -136,7 +246,6 @@ mod tests {
             Arc,
         },
         thread,
-        time::{Duration, Instant},
     };
 
     use tempfile::{tempdir, TempDir};
@@ -179,7 +288,24 @@ mod tests {
         }
     }
 
+    const MINUTE: Duration = Duration::from_secs(60);
+
+    #[derive(Clone)]
+    struct FakeClock(Arc<Mutex<Moment>>);
+
+    impl FakeClock {
+        fn advance(&self, time: Duration) {
+            self.0.lock().unwrap().awake += time;
+            self.sleep(time);
+        }
+
+        fn sleep(&self, time: Duration) {
+            self.0.lock().unwrap().wall += time;
+        }
+    }
+
     struct Rig {
+        clock: FakeClock,
         home: TempDir,
         folder: PathBuf,
         speaker: FakeSpeaker,
@@ -194,10 +320,13 @@ mod tests {
         fn with(state: FakeState) -> Self {
             let home = tempdir().unwrap();
             let speaker = FakeSpeaker(Arc::new(state));
+            let clock = FakeClock(Arc::new(Mutex::new(Moment::now())));
+            let time = clock.0.clone();
             Self {
+                clock,
                 folder: save(home.path(), ID).folder,
                 home,
-                library: Library::new(speaker.clone()),
+                library: Library::with_clock(speaker.clone(), move || *time.lock().unwrap()),
                 speaker,
             }
         }
@@ -452,6 +581,110 @@ mod tests {
         rig.library
             .unlock(rig.home.path(), &id(ID), PASSPHRASE.into(), second)
             .unwrap();
+    }
+
+    #[test]
+    fn an_idle_visit_locks_after_five_minutes() {
+        let rig = Rig::unlocked();
+        rig.clock.advance(5 * MINUTE - Duration::from_millis(1));
+        assert_eq!(rig.status(), Ok(Playback::Paused { position_ms: 0 }));
+        rig.clock.advance(Duration::from_millis(1));
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+    }
+
+    #[test]
+    fn an_expired_visit_cannot_be_used_or_deleted() {
+        type Attempt = fn(&Rig) -> Result<(), LibraryError>;
+        let attempts: [Attempt; 3] = [
+            |rig| rig.library.delete(&id(ID)),
+            |rig| rig.library.play(&id(ID)).map(drop),
+            |rig| rig.library.seek(&id(ID), 2000).map(drop),
+        ];
+        for attempt in attempts {
+            let rig = Rig::unlocked();
+            rig.clock.advance(5 * MINUTE);
+            assert_eq!(attempt(&rig), Err(LibraryError::Locked));
+            assert_eq!(rig.times_opened(), 0);
+            assert!(rig.folder.exists());
+        }
+    }
+
+    #[test]
+    fn using_the_controls_keeps_the_visit_open() {
+        let rig = Rig::unlocked();
+        let controls: [fn(&Rig); 3] = [
+            |rig| assert!(rig.library.play(&id(ID)).is_ok()),
+            |rig| rig.library.pause(),
+            |rig| assert!(rig.library.seek(&id(ID), 2000).is_ok()),
+        ];
+        for control in controls {
+            rig.clock.advance(4 * MINUTE);
+            control(&rig);
+        }
+        rig.clock.advance(4 * MINUTE);
+        assert_eq!(rig.status(), Ok(Playback::Paused { position_ms: 2000 }));
+        rig.clock.advance(MINUTE);
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+    }
+
+    #[test]
+    fn only_audio_that_really_plays_keeps_the_visit_open() {
+        let rig = Rig::playing();
+        for position_ms in [2000, 3000, 4000] {
+            rig.clock.advance(4 * MINUTE);
+            rig.pull(1000);
+            assert_eq!(rig.status(), Ok(Playback::Playing { position_ms }));
+        }
+        rig.clock.advance(4 * MINUTE);
+        assert_eq!(rig.status(), Ok(Playback::Playing { position_ms: 4000 }));
+        rig.clock.advance(MINUTE);
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+        rig.assert_silent();
+    }
+
+    #[test]
+    fn time_asleep_counts_even_right_after_playing() {
+        let rig = Rig::playing();
+        rig.clock.sleep(5 * MINUTE);
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+        rig.assert_silent();
+    }
+
+    #[test]
+    fn setting_the_system_time_back_does_not_extend_the_time() {
+        let rig = Rig::unlocked();
+        rig.clock.0.lock().unwrap().wall -= 60 * MINUTE;
+        rig.clock.advance(5 * MINUTE);
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+    }
+
+    #[test]
+    fn locks_without_anyone_asking() {
+        let rig = Rig::playing();
+        rig.status().unwrap();
+        rig.clock.advance(5 * MINUTE);
+        let start = Instant::now();
+        while rig.speaker.0.closed.load(Ordering::SeqCst) == 0 {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            thread::sleep(Duration::from_millis(5));
+        }
+        rig.assert_silent();
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+    }
+
+    #[test]
+    fn unlocking_again_starts_a_new_five_minutes() {
+        let rig = Rig::unlocked();
+        rig.clock.advance(4 * MINUTE);
+        rig.unlock(ID).unwrap();
+        rig.clock.advance(4 * MINUTE);
+        thread::sleep(2 * WATCH_INTERVAL);
+        assert_eq!(rig.status(), Ok(Playback::Paused { position_ms: 0 }));
+
+        rig.clock.advance(MINUTE);
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+        rig.unlock(ID).unwrap();
+        assert_eq!(rig.status(), Ok(Playback::Paused { position_ms: 0 }));
     }
 
     #[test]

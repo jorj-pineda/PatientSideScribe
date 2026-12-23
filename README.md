@@ -54,7 +54,8 @@ audio still waiting to be written.
    the 10-second buttons.
 4. Select **Lock recording** when you are done. The app also locks it when you
    unlock another one, start recording, reload or close the window, or delete it.
-   It does not lock after a period of inactivity.
+   It also locks after 5 minutes without playback or use of the playback controls.
+   Time the computer spends asleep counts.
 
 To delete it, unlock it, select **Delete recording…**, and confirm. The app deletes
 the recording files, unfinished segments, and Finder’s hidden metadata file

@@ -69,8 +69,11 @@ visit can be saved, reopened, and deleted offline without microphone access.
       prompt, a refusal, sleep, screen lock, and a disconnected device.
 - [x] Play recordings in the app. List and delete them there. Tested on macOS
       with synthetic recordings.
-- [ ] Repeat listing, playback, and deletion on Windows and phones. Lock an
-      unlocked recording after inactivity.
+- [x] Lock an unlocked recording after 5 minutes without playback or use of the
+      playback controls, including time asleep. Tested with synthetic recordings
+      and simulated clocks.
+- [ ] Check the automatic lock through real sleep and wake.
+- [ ] Repeat listing, playback, automatic lock, and deletion on Windows and phones.
 - [ ] Show recording status and a stop control outside the app window.
 - [ ] Test disk exhaustion, device disconnection, crashes, and sleep. On phones,
       keep recording through screen lock and app switching. Provide persistent
