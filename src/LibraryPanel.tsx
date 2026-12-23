@@ -6,6 +6,7 @@ import {
   type Listing,
   listVisits,
   lockVisit,
+  playbackStatus,
   toLibraryError,
   unlockVisit,
   type VisitDetails,
@@ -14,41 +15,95 @@ import { PassphraseField, takeSecrets } from "./PassphraseField";
 import { clockMs } from "./visit";
 import { VisitPlayer } from "./VisitPlayer";
 
+const lockCheckMs = 1000;
+
 /** At most one visit is selected, and Rust holds at most one key. */
 type Selection =
   | { status: "none" }
   | { status: "asking" | "unlocking" | "deleting"; id: string }
-  | { status: "open"; id: string; visit: VisitDetails };
+  | OpenSelection;
+
+type OpenSelection = { status: "open"; id: string; visit: VisitDetails };
 
 /** Mounted only while nothing records, so it reads the list again afterward. */
 export function LibraryPanel({ language }: { language: Language }) {
   const text = messages[language].library;
   const [listing, setListing] = useState<Listing | null>(null);
   const [selection, setSelection] = useState<Selection>({ status: "none" });
+  const latestSelection = useRef(selection);
   const [message, setMessage] = useState<LibraryMessage | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
   const headingId = useId();
   const busy = selection.status === "unlocking" || selection.status === "deleting";
 
   // The control that started a task is often gone when it ends.
   useEffect(() => {
-    if (message) messageRef.current?.focus();
+    const focused = document.activeElement;
+    if (!message || (focused !== document.body && !panelRef.current?.contains(focused))) return;
+    messageRef.current?.focus();
   }, [message]);
 
   useEffect(() => {
     void refresh();
   }, []);
 
+  useEffect(() => {
+    if (selection.status !== "open") return;
+    let asking = false;
+    async function check(opened: OpenSelection) {
+      if (asking) return;
+      asking = true;
+      try {
+        await playbackStatus(opened.id);
+      } catch (error) {
+        closeIfStillSelected(opened, error);
+      } finally {
+        asking = false;
+      }
+    }
+    const checkNow = () => void check(selection);
+    const timer = window.setInterval(checkNow, lockCheckMs);
+    window.addEventListener("focus", checkNow);
+    document.addEventListener("visibilitychange", checkNow);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", checkNow);
+      document.removeEventListener("visibilitychange", checkNow);
+    };
+  }, [selection]);
+
+  function select(next: Selection) {
+    latestSelection.current = next;
+    setSelection(next);
+  }
+
+  function closeIfStillSelected(opened: OpenSelection, error: unknown) {
+    if (latestSelection.current !== opened) return;
+    const key = toLibraryError(error);
+    if (key === "locked") {
+      select({ status: "none" });
+      setMessage({ kind: "error", key });
+    } else {
+      void lock({ status: "none" }, { kind: "error", key });
+    }
+  }
+
   function fail(error: unknown) {
     setMessage({ kind: "error", key: toLibraryError(error) });
   }
 
   async function refresh() {
+    const before = latestSelection.current;
     try {
       const updated = await listVisits();
-      if (selection.status === "open" && !updated.visits.some((v) => v.id === selection.id)) {
+      if (
+        before.status === "open" &&
+        before === latestSelection.current &&
+        !updated.visits.some((v) => v.id === before.id)
+      ) {
         await lockVisit();
-        setSelection({ status: "none" });
+        if (before === latestSelection.current) select({ status: "none" });
       }
       setListing(updated);
     } catch (error) {
@@ -60,7 +115,7 @@ export function LibraryPanel({ language }: { language: Language }) {
     setMessage(null);
     try {
       await lockVisit();
-      setSelection(next);
+      select(next);
       setMessage(success);
     } catch (error) {
       fail(error);
@@ -69,18 +124,18 @@ export function LibraryPanel({ language }: { language: Language }) {
 
   async function unlock(id: string, passphrase: string) {
     setMessage(null);
-    setSelection({ status: "unlocking", id });
+    select({ status: "unlocking", id });
     try {
-      setSelection({ status: "open", id, visit: await unlockVisit(id, passphrase) });
+      select({ status: "open", id, visit: await unlockVisit(id, passphrase) });
     } catch (error) {
-      setSelection({ status: "asking", id });
+      select({ status: "asking", id });
       fail(error);
     }
   }
 
   async function remove(id: string) {
     setMessage(null);
-    setSelection({ status: "deleting", id });
+    select({ status: "deleting", id });
     try {
       await deleteVisit(id);
       setMessage({ kind: "success", key: "deleted" });
@@ -88,23 +143,25 @@ export function LibraryPanel({ language }: { language: Language }) {
       fail(error);
     }
     // Rust locks the visit even if it could not delete it.
-    setSelection({ status: "none" });
+    select({ status: "none" });
     await refresh();
   }
 
   return (
-    <section className="card panel library" aria-labelledby={headingId}>
+    <section ref={panelRef} className="card panel library" aria-labelledby={headingId}>
       <h2 id={headingId}>{text.heading}</h2>
       <p>{text.about}</p>
       <p role="status" className="task">
         {selection.status === "unlocking" && text.unlocking}
         {selection.status === "deleting" && text.deleting}
       </p>
-      {message && (
-        <p ref={messageRef} tabIndex={-1} className={`message ${message.kind}`}>
-          {message.kind === "error" ? text.errors[message.key] : text.successes[message.key]}
-        </p>
-      )}
+      <div role="status">
+        {message && (
+          <p ref={messageRef} tabIndex={-1} className={`message ${message.kind}`}>
+            {message.kind === "error" ? text.errors[message.key] : text.successes[message.key]}
+          </p>
+        )}
+      </div>
 
       {listing && listing.visits.length === 0 && <p>{text.empty}</p>}
       {listing && listing.visits.length > 0 && (
@@ -121,7 +178,7 @@ export function LibraryPanel({ language }: { language: Language }) {
                 onChoose={() => void lock({ status: "asking", id: visit.id }, null)}
                 onCancel={() => {
                   setMessage(null);
-                  setSelection({ status: "none" });
+                  select({ status: "none" });
                 }}
                 onUnlock={(passphrase) => void unlock(visit.id, passphrase)}
                 onLock={() =>
@@ -129,7 +186,7 @@ export function LibraryPanel({ language }: { language: Language }) {
                 }
                 onDelete={() => void remove(visit.id)}
                 onPlaybackError={(error) => {
-                  void lock({ status: "none" }, { kind: "error", key: toLibraryError(error) });
+                  if (selection.status === "open") closeIfStillSelected(selection, error);
                 }}
               />
             ))}

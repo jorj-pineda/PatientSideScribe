@@ -295,6 +295,11 @@ impl Player {
         }
     }
 
+    pub fn position_samples(&mut self) -> u64 {
+        self.settle();
+        self.position
+    }
+
     pub fn status(&mut self) -> Playback {
         self.settle();
         let rate = u64::from(self.visit.sample_rate().unwrap_or(1));
