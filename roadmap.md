@@ -102,7 +102,9 @@ visit can be saved, reopened, and deleted offline without microphone access.
       for WAV headers and raw synthetic audio.
 - [ ] Verify real power loss and actual disk exhaustion.
 - [ ] Test microphone hardware, device disconnection, and sleep and wake.
-- [ ] Verify interrupted writes on hosted Windows with synthetic audio in CI.
+- [x] Verify interrupted writes on hosted Windows with synthetic audio in CI.
+      The partial write, file sync, rename, persistent disk-full and abrupt
+      process exit tests passed on Windows as well as macOS.
       The folder sync failure is simulated. Only Unix runs the permission-based
       tests against an actual folder sync.
 - [ ] Decide how to make renames durable on Windows. The app syncs each file
