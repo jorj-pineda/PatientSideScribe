@@ -665,11 +665,13 @@ mod tests {
     };
 
     use age::{pq, scrypt};
+    use cpal::ErrorKind;
     use serde_json::{json, Value};
     use tempfile::{tempdir, tempdir_in, TempDir};
 
     use super::*;
     use crate::faults::{Effect, Fault, Stage};
+    use crate::microphone;
     use crate::private_files::WORK_FACTOR;
     use crate::saved_visits::{self, LibraryError, UnlockedVisit, VisitId};
 
@@ -1281,10 +1283,59 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_device_ends_the_recording() {
-        interrupted_by(Interruption::DeviceLost, |rig| {
-            rig.signals().interrupt(Interruption::DeviceLost);
-        });
+    fn losing_the_input_or_permission_stops_capture_before_the_next_buffer() {
+        for (error, reason) in [
+            (ErrorKind::DeviceNotAvailable, Interruption::DeviceLost),
+            (ErrorKind::StreamInvalidated, Interruption::DeviceLost),
+            (ErrorKind::PermissionDenied, Interruption::PermissionDenied),
+        ] {
+            interrupted_by(reason, |rig| {
+                microphone::report(&rig.signals(), error);
+                rig.hear(500, &speech(100));
+            });
+        }
+    }
+
+    #[test]
+    fn changing_inputs_requires_fresh_consent_and_starts_a_separate_visit() {
+        let rig = Rig::new();
+        let consent = rig.answer(true);
+        rig.start(&consent).unwrap();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        let old = rig.signals();
+        let first = speech(6 * RATE as usize);
+        rig.hear(0, &first);
+        microphone::report(&old, ErrorKind::DeviceChanged);
+        rig.hear(500, &[123; 100]);
+        let Status::Interrupted {
+            reason: Interruption::DeviceLost,
+            saved: Some(saved),
+        } = rig.wait_until_ended()
+        else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert!(!rig.is_listening());
+        assert_eq!(saved.duration_ms, 6000);
+        assert_eq!(
+            rig.start(&consent),
+            Err(StartError::Consent(ConsentError::NotPending))
+        );
+        assert_eq!(rig.times_opened(), 1);
+
+        rig.start(&rig.answer(true)).unwrap();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        microphone::report(&old, ErrorKind::DeviceNotAvailable);
+        microphone::report(&old, ErrorKind::Xrun);
+        let second = speech(500);
+        rig.hear(0, &second);
+        rig.recorder.stop();
+        let Status::Finished { saved: next } = rig.wait_until_ended() else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert_ne!(saved.folder, next.folder);
+        assert_eq!(next.possible_gaps, 0);
+        assert!(open_visit(&saved.folder).segments.concat() == first);
+        assert_eq!(open_visit(&next.folder).segments, [second]);
     }
 
     #[test]
@@ -1847,7 +1898,8 @@ mod tests {
     fn reports_silence_and_possible_gaps_while_recording() {
         let rig = Rig::recording();
         rig.hear(0, &vec![0; 4 * RATE as usize]);
-        rig.signals().add_possible_gap();
+        microphone::report(&rig.signals(), ErrorKind::RealtimeDenied);
+        microphone::report(&rig.signals(), ErrorKind::Xrun);
         rig.wait_for(
             |status| matches!(status, Status::Recording(p) if p.quiet && p.possible_gaps == 1),
         );
