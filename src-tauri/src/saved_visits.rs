@@ -1000,12 +1000,17 @@ mod tests {
     #[test]
     fn refuses_to_delete_a_replacement_at_the_same_path() {
         let (home, writer) = saved_home();
+        let key = writer.folder.join(KEY_FILE);
+        let moved = home.path().join("moved.age");
+        let original = fs::read(&key).unwrap();
+        let before = walk(&writer.folder);
         let visit = unlock(home.path(), ID).unwrap();
-        fs::rename(&writer.folder, home.path().join("moved")).unwrap();
-        save(home.path(), ID);
-        let before = walk(home.path());
-        assert!(visit.delete().is_err());
-        assert_eq!(walk(home.path()), before);
+        fs::rename(&key, &moved).unwrap();
+        fs::write(&key, &original).unwrap();
+
+        assert_eq!(visit.delete(), Err(LibraryError::UnsafeLocation));
+        assert_eq!(walk(&writer.folder), before);
+        assert_eq!(fs::read(moved).unwrap(), original);
     }
 
     #[test]
