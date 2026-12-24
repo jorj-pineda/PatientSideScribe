@@ -82,7 +82,12 @@ visit can be saved, reopened, and deleted offline without microphone access.
       a segment gets its final name. The recording stops with a storage error.
       Tested with synthetic audio on macOS by denying read access to the folder,
       for a first and a later segment.
-- [ ] Test disk exhaustion, device disconnection, crashes, and sleep. On phones,
+- [x] Reopen every completed segment after the recording process dies without
+      cleaning up. Tested on macOS with synthetic audio by ending a separate
+      process between segment writes. The unfinished segment is lost. This does
+      not show what survives a power loss or a full disk.
+- [ ] Test crashes during writes, power loss, disk exhaustion, device disconnection,
+      and sleep. On phones,
       keep recording through screen lock and app switching. Provide persistent
       status and a stop control where supported. Test calls and route changes.
       Show any gap and require fresh confirmation if capture stops.

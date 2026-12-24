@@ -652,8 +652,9 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use std::{
-        fs,
+        env, fs,
         path::Path,
+        process::{self, Command, Stdio},
         sync::{
             atomic::{AtomicBool, AtomicUsize},
             mpsc::{channel, Receiver},
@@ -664,12 +665,11 @@ mod tests {
 
     use age::{pq, scrypt};
     use serde_json::{json, Value};
-    use tempfile::{tempdir, TempDir};
+    use tempfile::{tempdir, tempdir_in, TempDir};
 
     use super::*;
     use crate::private_files::WORK_FACTOR;
-    #[cfg(unix)]
-    use crate::saved_visits::{UnlockedVisit, VisitId};
+    use crate::saved_visits::{self, LibraryError, UnlockedVisit, VisitId};
 
     const PASSPHRASE: &str = "pretend hiccup diary";
     const RATE: u32 = 8000;
@@ -1451,18 +1451,108 @@ mod tests {
         survives_sync_failure(&rig, restricted, event, &expected);
     }
 
-    #[test]
-    fn completed_segments_open_without_an_end_record() {
-        let rig = Rig::recording();
-        rig.hear(0, &speech(7 * RATE as usize));
-        let first = rig.visits()[0].join("audio-000001.wav.age");
-        rig.wait_for(|_| first.exists());
+    const CRASH_TEST: &str = "recording::tests::completed_segments_survive_abrupt_process_death";
+    const CRASH_CHILD_ARGS: [&str; 3] = [CRASH_TEST, "--exact", "--nocapture"];
+    const CRASH_CHILD_DIR: &str = "PATIENT_SIDE_SCRIBE_CRASH_TEST_DIR";
+    const CRASH_EXIT_CODE: i32 = 86;
+    const CRASH_SEGMENTS: usize = 3;
+    const SAVED_SECONDS: usize = CRASH_SEGMENTS * SEGMENT_SECONDS;
 
-        // The files as a crash would leave them.
-        let opened = open_visit(&rig.visits()[0]);
-        assert_eq!(opened.end, None);
-        assert_eq!(opened.segments, [&speech(7 * RATE as usize)[..40_000]]);
-        rig.recorder.stop();
+    fn rising_audio_with_partial_tail() -> Vec<i16> {
+        let samples = SAVED_SECONDS * RATE as usize + RATE as usize / 2;
+        (0..samples).map(|n| (n / 4) as i16).collect()
+    }
+
+    fn record_then_die(dir: &Path) -> ! {
+        assert!(
+            env::args_os().skip(1).eq(CRASH_CHILD_ARGS)
+                && same_file::is_same_file(env::current_dir().unwrap(), dir).unwrap(),
+            "refusing to exit outside the isolated recording test child"
+        );
+        let rig = Rig {
+            home: tempdir_in(dir).unwrap(),
+            ..Rig::new()
+        };
+        rig.start(&rig.answer(true)).unwrap();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        let audio = rising_audio_with_partial_tail();
+        rig.hear(0, &audio);
+        let input_ms = audio.len() as u64 * 1000 / u64::from(RATE);
+        rig.wait_for(|status| matches!(status, Status::Recording(p) if p.elapsed_ms == input_ms));
+
+        let id = only_entry(&rig.home.path().join("Patient Side Scribe/visits"));
+        let id = VisitId::try_from(id.file_name().unwrap().to_str().unwrap().to_string()).unwrap();
+        let unlocked = UnlockedVisit::unlock(rig.home.path(), &id, PASSPHRASE.into());
+        assert_eq!(unlocked.err(), Some(LibraryError::InUse));
+        // process::exit skips Rust destructors, leaving the recording unfinished.
+        process::exit(CRASH_EXIT_CODE)
+    }
+
+    fn only_entry(folder: &Path) -> PathBuf {
+        let mut entries = fs::read_dir(folder).unwrap();
+        let path = entries.next().unwrap().unwrap().path();
+        assert!(entries.next().is_none());
+        path
+    }
+
+    #[test]
+    fn completed_segments_survive_abrupt_process_death() {
+        if let Some(dir) = env::var_os(CRASH_CHILD_DIR) {
+            record_then_die(Path::new(&dir));
+        }
+
+        let dir = tempdir().unwrap();
+        let mut child = Command::new(env::current_exe().unwrap())
+            .args(CRASH_CHILD_ARGS)
+            .current_dir(dir.path())
+            .env(CRASH_CHILD_DIR, dir.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        let exit = loop {
+            if let Some(exit) = child.try_wait().unwrap() {
+                break exit;
+            }
+            if start.elapsed() > Duration::from_secs(90) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("the recording process did not exit");
+            }
+            thread::sleep(TICK);
+        };
+        assert_eq!(exit.code(), Some(CRASH_EXIT_CODE), "{exit}");
+
+        let home = only_entry(dir.path());
+        let listing = serde_json::to_value(saved_visits::list(&home).unwrap()).unwrap();
+        assert_eq!(listing["skipped"], 0);
+        assert_eq!(listing["visits"].as_array().unwrap().len(), 1);
+        let listed = &listing["visits"][0];
+        assert_eq!(listed["audioFiles"], CRASH_SEGMENTS);
+        assert_eq!(listed["hasEndFile"], false);
+
+        let id: VisitId = serde_json::from_value(listed["id"].clone()).unwrap();
+        let visit = UnlockedVisit::unlock(&home, &id, PASSPHRASE.into()).unwrap();
+        let details = serde_json::to_value(visit.details()).unwrap();
+        assert_eq!(details["ending"], json!({ "kind": "noRecord" }));
+        assert_eq!(details["durationMs"], SAVED_SECONDS * 1000);
+        assert_eq!(details["playable"], true);
+        assert_eq!(details["missingParts"], 0);
+        assert_eq!(details["mismatched"], false);
+
+        let audio = rising_audio_with_partial_tail();
+        let (saved, _unsaved_tail) = audio.split_at(SAVED_SECONDS * RATE as usize);
+        assert_eq!(visit.total_samples(), saved.len() as u64);
+        let mut position = 0;
+        for segment in saved.chunks(SEGMENT_SECONDS * RATE as usize) {
+            assert!(
+                visit.read_from(position).as_deref() == Some(segment),
+                "wrong audio at sample {position}"
+            );
+            position += segment.len() as u64;
+        }
+        assert_eq!(visit.read_from(position), None);
     }
 
     #[test]
