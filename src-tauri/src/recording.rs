@@ -1610,24 +1610,24 @@ mod tests {
         fs::create_dir(&mount).unwrap();
         let image = scratch.path().join("test.vhd");
         let script = scratch.path().join("diskpart.txt");
-        let diskpart = |commands: String| {
-            fs::write(&script, commands).unwrap();
-            Command::new("diskpart.exe")
-                .arg("/s")
-                .arg(&script)
-                .status()
-                .unwrap()
-        };
         let size_mib = 64;
-        let select = format!("select vdisk file=\"{}\"", image.display());
-        let setup = diskpart(format!(
-            "create vdisk file=\"{}\" maximum={size_mib} type=fixed\r\n\
-                 {select}\r\nattach vdisk\r\ncreate partition primary\r\n\
+        fs::write(
+            &script,
+            format!(
+                "create vdisk file=\"{}\" maximum={size_mib} type=fixed\r\n\
+                 select vdisk file=\"{}\"\r\nattach vdisk\r\ncreate partition primary\r\n\
                  format fs=ntfs quick label=ScribeTest\r\nassign mount=\"{}\"\r\n",
-            image.display(),
-            mount.display()
-        ));
-        let setup_finished = Instant::now();
+                image.display(),
+                image.display(),
+                mount.display()
+            ),
+        )
+        .unwrap();
+        let setup = Command::new("diskpart.exe")
+            .arg("/s")
+            .arg(&script)
+            .status()
+            .unwrap();
         let result = catch_unwind(|| {
             assert!(setup.success());
             const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -1636,13 +1636,30 @@ mod tests {
             check_full_volume(&mount, size_mib);
         });
         if image.exists() {
-            // DiskPart requires 15 seconds between scripts for shutdown.
-            thread::sleep(Duration::from_secs(15).saturating_sub(setup_finished.elapsed()));
-            let detach = diskpart(format!("{select}\r\ndetach vdisk\r\n"));
-            // DiskPart can report an already detached image. Require exclusive access either way.
-            let exclusive = fs::File::options().read(true).share_mode(0).open(&image);
-            assert!(exclusive.is_ok(), "detach: {detach}, image: {exclusive:?}");
-            drop(exclusive);
+            let detach = Command::new("powershell.exe")
+                .env("SCRIBE_TEST_VHD", &image)
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg(r#"
+                    $ErrorActionPreference = 'Stop'
+                    $path = $env:SCRIBE_TEST_VHD
+                    if ((Get-DiskImage -ImagePath $path).Attached) {
+                        Dismount-DiskImage -ImagePath $path
+                    }
+                    if ((Get-DiskImage -ImagePath $path).Attached) { throw 'Test VHD is still attached' }
+                "#)
+                .status()
+                .unwrap();
+            assert!(detach.success());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                match fs::File::options().read(true).share_mode(0).open(&image) {
+                    Ok(_) => break,
+                    Err(e) if e.raw_os_error() == Some(32) && Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    Err(e) => panic!("Cannot reopen detached test VHD exclusively: {e}"),
+                }
+            }
             fs::remove_file(&image).unwrap();
         }
         result.unwrap_or_else(|error| std::panic::resume_unwind(error));
