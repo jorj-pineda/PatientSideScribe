@@ -214,7 +214,10 @@ impl VisitFolder {
     fn publish(&self, name: &str, ciphertext: &[u8]) -> Result<(), PathError> {
         let partial = self.path.join(format!("{name}{PARTIAL_SUFFIX}"));
         write_new(&partial, ciphertext)?;
-        rename(&partial, &self.path.join(name))?;
+        if let Err(error) = rename(&partial, &self.path.join(name)) {
+            let _ = fs::remove_file(&partial);
+            return Err(error.into());
+        }
         Ok(())
     }
 
