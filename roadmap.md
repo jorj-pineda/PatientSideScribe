@@ -65,6 +65,11 @@ visit can be saved, reopened, and deleted offline without microphone access.
 - [x] Save WAV audio incrementally with encryption enabled by default.
       Display elapsed time, input activity, recording status, and an
       accessible stop control.
+- [x] Send synthetic CPAL errors through the microphone error handler. Check
+      that disconnection, an invalid stream, a route change or permission loss
+      stops capture before the next buffer. After a route change, verify that
+      a new visit needs fresh consent and ignores late errors from the old input.
+      A buffer overrun flags a possible gap without stopping the recording.
 - [ ] Record with a real microphone on macOS and Windows. Check the permission
       prompt, a refusal, sleep, screen lock, and a disconnected device.
 - [x] Play recordings in the app. List and delete them there. Tested on macOS

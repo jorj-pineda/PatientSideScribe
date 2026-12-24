@@ -93,7 +93,7 @@ fn cannot_open(error: cpal::Error) -> Interruption {
 
 /// Anything that may have changed the source ends the recording. Two reports
 /// do not: a brief overload, and a refused scheduling priority.
-fn report(signals: &Signals, error: ErrorKind) {
+pub(super) fn report(signals: &Signals, error: ErrorKind) {
     match error {
         ErrorKind::Xrun => signals.add_possible_gap(),
         ErrorKind::RealtimeDenied => {}
@@ -161,22 +161,9 @@ mod tests {
     }
 
     #[test]
-    fn only_harmless_reports_keep_the_recording_going() {
-        for error in [ErrorKind::Xrun, ErrorKind::RealtimeDenied] {
-            let signals = Signals::default();
-            report(&signals, error);
-            assert!(!signals.ended(), "{error:?}");
-        }
-        for error in [
-            ErrorKind::DeviceNotAvailable,
-            ErrorKind::DeviceChanged,
-            ErrorKind::StreamInvalidated,
-            ErrorKind::PermissionDenied,
-            ErrorKind::Other,
-        ] {
-            let signals = Signals::default();
-            report(&signals, error);
-            assert!(signals.ended(), "{error:?}");
-        }
+    fn an_unknown_microphone_error_stops_capture() {
+        let signals = Signals::default();
+        report(&signals, ErrorKind::Other);
+        assert!(signals.ended());
     }
 }
