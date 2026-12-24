@@ -890,8 +890,12 @@ mod tests {
     }
 
     #[test]
-    fn records_a_visit_that_the_passphrase_can_open() {
-        let rig = Rig::new();
+    fn records_and_reopens_a_visit_under_a_long_unicode_path() {
+        let root = tempdir().unwrap();
+        let deep = root.path().join("Visitas de prueba 日本語/".repeat(13));
+        fs::create_dir_all(&deep).unwrap();
+        let mut rig = Rig::new();
+        rig.home = tempdir_in(deep).unwrap();
         assert_eq!(rig.recorder.status(), Status::Idle);
         let confirmation = rig.answer(true);
         let before = unix_ms();
