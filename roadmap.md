@@ -129,8 +129,10 @@ visit can be saved, reopened, and deleted offline without microphone access.
       process exit tests passed on Windows as well as macOS.
       The folder sync failure is simulated. Only Unix runs the permission-based
       tests against an actual folder sync.
-- [ ] Decide how to make renames durable on Windows. The app syncs each file
-      there, but it syncs the visit folder only on Unix.
+- [x] Request write-through when renaming encrypted visit files on Windows.
+      After syncing each file, use `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`
+      in the same folder. Refuse to replace an existing destination. Only
+      Unix syncs the folder itself. Power-loss behavior remains unverified.
 - [ ] On phones, keep recording through screen lock and app switching. Provide
       persistent status and a stop control where supported. Test calls and route changes.
       Show any gap and require fresh confirmation if capture stops.

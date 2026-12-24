@@ -131,8 +131,9 @@ unreadable, so keep the folder together if you move it.
   temporary APFS and HFS+ volumes filled up on macOS and an NTFS volume filled
   up on a Windows CI runner. We haven't tested power loss,
   sleep, screen lock, or a disconnected microphone on real hardware.
-- On Windows, the app syncs each file to disk but not the folder that lists it.
-  The newest files may be missing after a power loss.
+- On Windows, the app syncs each encrypted recording file and asks Windows
+  to write its final name to disk before returning. The newest files may
+  still be missing after a power loss.
 - The menu bar icon has been tested on one Mac with synthetic audio. macOS can hide
   icons when the menu bar is full, and the app cannot tell. The same control
   is built for the Windows system tray but has not run on Windows. Windows

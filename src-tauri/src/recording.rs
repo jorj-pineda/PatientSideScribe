@@ -890,8 +890,12 @@ mod tests {
     }
 
     #[test]
-    fn records_a_visit_that_the_passphrase_can_open() {
-        let rig = Rig::new();
+    fn records_and_reopens_a_visit_under_a_long_unicode_path() {
+        let root = tempdir().unwrap();
+        let deep = root.path().join("Visitas de prueba 日本語/".repeat(13));
+        fs::create_dir_all(&deep).unwrap();
+        let mut rig = Rig::new();
+        rig.home = tempdir_in(deep).unwrap();
         assert_eq!(rig.recorder.status(), Status::Idle);
         let confirmation = rig.answer(true);
         let before = unix_ms();
@@ -1386,6 +1390,32 @@ mod tests {
             }
         );
         assert!(!rig.is_listening());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_conflicting_segment_is_not_overwritten_on_windows() {
+        let rig = Rig::recording();
+        let samples = speech(SEGMENT_SECONDS * RATE as usize);
+        rig.hear(0, &samples);
+        wait_for_first_saved_segment(&rig);
+        let folder = &rig.visits()[0];
+        let first = folder.join("audio-000001.wav.age");
+        let second = folder.join("audio-000002.wav.age");
+        let original = fs::read(&first).unwrap();
+        fs::write(&second, &original).unwrap();
+        rig.hear(500, &samples);
+        let Status::Interrupted {
+            reason: Interruption::Storage,
+            saved: Some(saved),
+        } = rig.wait_until_ended()
+        else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert_eq!(saved.duration_ms, SEGMENT_SECONDS as u64 * 1000);
+        assert!(fs::read(first).unwrap() == original);
+        assert!(fs::read(second).unwrap() == original);
+        assert!(!folder.join("audio-000002.wav.age.partial").exists());
     }
 
     #[test]

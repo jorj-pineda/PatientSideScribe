@@ -212,9 +212,13 @@ impl VisitFolder {
 
     /// A file gets its final name only once it is complete and on disk.
     fn publish(&self, name: &str, ciphertext: &[u8]) -> Result<(), PathError> {
-        let partial = self.path.join(format!("{name}{PARTIAL_SUFFIX}"));
+        #[cfg(windows)]
+        let folder = self.path.canonicalize()?;
+        #[cfg(not(windows))]
+        let folder = &self.path;
+        let partial = folder.join(format!("{name}{PARTIAL_SUFFIX}"));
         write_new(&partial, ciphertext)?;
-        if let Err(error) = rename(&partial, &self.path.join(name)) {
+        if let Err(error) = rename(&partial, &folder.join(name)) {
             let _ = fs::remove_file(&partial);
             return Err(error.into());
         }
@@ -233,7 +237,29 @@ impl VisitFolder {
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(test)]
     faults::check(faults::Stage::Rename)?;
-    fs::rename(from, to)
+    #[cfg(not(windows))]
+    {
+        fs::rename(from, to)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+
+        let wide = |path: &Path| {
+            path.as_os_str()
+                .encode_wide()
+                .chain([0])
+                .collect::<Vec<_>>()
+        };
+        let from = wide(from);
+        let to = wide(to);
+        // SAFETY: Both NUL-terminated UTF-16 buffers live through the call.
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 /// Audio files count up from 1.
