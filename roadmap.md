@@ -129,6 +129,9 @@ visit can be saved, reopened, and deleted offline without microphone access.
       process exit tests passed on Windows as well as macOS.
       The folder sync failure is simulated. Only Unix runs the permission-based
       tests against an actual folder sync.
+- [x] Refuse to overwrite an existing encrypted visit file on Apple platforms.
+      On macOS, a collision at the second segment stopped the recorder with a
+      storage error and left both files unchanged. iPhone testing remains open.
 - [x] Request write-through when renaming encrypted visit files on Windows.
       After syncing each file, use `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`
       in the same folder. Refuse to replace an existing destination. Only
