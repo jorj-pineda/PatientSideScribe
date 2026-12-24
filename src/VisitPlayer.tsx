@@ -94,7 +94,8 @@ export function VisitPlayer({
     }
   }
 
-  function moveTo(positionMs: number, playAfter = false) {
+  function moveTo(positionMs: number, playNow = false) {
+    const playAfter = playNow || pending.current?.playAfter === true;
     cancelSeek();
     const seek: PendingSeek = {
       positionMs: Math.round(Math.min(durationMs, Math.max(0, positionMs))),
@@ -103,7 +104,7 @@ export function VisitPlayer({
     };
     pending.current = seek;
     setTarget(seek.positionMs);
-    if (playAfter) void startSeek(seek);
+    if (playNow) void startSeek(seek);
     else seek.timer = window.setTimeout(() => void startSeek(seek), seekDelayMs);
   }
 
