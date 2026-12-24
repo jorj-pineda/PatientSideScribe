@@ -65,6 +65,9 @@ To delete it, unlock it, select **Delete recording…**, and confirm. The app de
 the recording files, unfinished segments, and Finder’s hidden metadata file
 if present. It refuses to delete a folder containing unexpected items.
 Recordings require a local filesystem that supports file locking.
+On Apple devices, the filesystem must also support exclusive renames
+(`RENAME_EXCL`) so the app can save files without overwriting existing ones.
+Recording cannot start without this support. We tested APFS and HFS+ on macOS.
 
 The app says when a recording was interrupted, has no end record, or is missing
 audio files. It checks the rest of the audio as it plays. If a part is missing or
