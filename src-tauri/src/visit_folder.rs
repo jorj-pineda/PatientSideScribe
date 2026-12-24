@@ -14,7 +14,7 @@
 
 use std::{
     fs::{self, File},
-    io::Cursor,
+    io::{self, Cursor},
     path::{Path, PathBuf},
 };
 
@@ -24,6 +24,8 @@ use age::{
 };
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+use crate::faults;
 use crate::{
     consent::{random_id, ConsentReceipt},
     private_files::{
@@ -164,6 +166,8 @@ impl VisitFolder {
     }
 
     pub fn write_segment(&mut self, sample_rate: u32, samples: &[i16]) -> Result<(), PathError> {
+        #[cfg(test)]
+        faults::saving_segment(self.segments + 1);
         let wav = wav(sample_rate, samples).map_err(|_| PathError::Storage)?;
         self.publish_encrypted(&audio_file(self.segments + 1), &wav)?;
         self.segments += 1;
@@ -210,15 +214,23 @@ impl VisitFolder {
     fn publish(&self, name: &str, ciphertext: &[u8]) -> Result<(), PathError> {
         let partial = self.path.join(format!("{name}{PARTIAL_SUFFIX}"));
         write_new(&partial, ciphertext)?;
-        fs::rename(&partial, self.path.join(name))?;
+        rename(&partial, &self.path.join(name))?;
         Ok(())
     }
 
     fn sync_folder(&self) -> Result<(), PathError> {
+        #[cfg(test)]
+        faults::check(faults::Stage::FolderSync)?;
         #[cfg(unix)]
         File::open(&self.path)?.sync_all()?;
         Ok(())
     }
+}
+
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    faults::check(faults::Stage::Rename)?;
+    fs::rename(from, to)
 }
 
 /// Audio files count up from 1.
