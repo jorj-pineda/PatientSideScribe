@@ -652,6 +652,7 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use std::{
+        collections::HashSet,
         env, fs,
         path::Path,
         process::{self, Command, Stdio},
@@ -668,6 +669,7 @@ mod tests {
     use tempfile::{tempdir, tempdir_in, TempDir};
 
     use super::*;
+    use crate::faults::{Effect, Fault, Stage};
     use crate::private_files::WORK_FACTOR;
     use crate::saved_visits::{self, LibraryError, UnlockedVisit, VisitId};
 
@@ -683,6 +685,7 @@ mod tests {
         opened: AtomicUsize,
         listening: Arc<AtomicBool>,
         refusal: Option<Interruption>,
+        fault_on_recording_thread: Option<Fault>,
         /// Holds `open` back, like an unanswered permission prompt.
         prompt_unanswered: AtomicBool,
         sink: Mutex<Option<Sink>>,
@@ -707,6 +710,9 @@ mod tests {
             self.0.opened.fetch_add(1, Ordering::SeqCst);
             if let Some(refusal) = self.0.refusal {
                 return Err(refusal);
+            }
+            if let Some(fault) = &self.0.fault_on_recording_thread {
+                fault.install();
             }
             *self.0.sink.lock().unwrap() = Some(sink);
             self.0.listening.store(true, Ordering::SeqCst);
@@ -738,7 +744,11 @@ mod tests {
         }
 
         fn recording() -> Self {
-            let rig = Self::new();
+            Self::recording_with(FakeState::default())
+        }
+
+        fn recording_with(state: FakeState) -> Self {
+            let rig = Self::with(state);
             rig.start(&rig.answer(true)).unwrap();
             rig.wait_for(|status| matches!(status, Status::Recording(_)));
             rig
@@ -832,17 +842,20 @@ mod tests {
         segments: Vec<Vec<i16>>,
     }
 
-    fn open_visit(folder: &Path) -> OpenedVisit {
+    fn open_key(folder: &Path) -> pq::Identity {
         let mut passphrase = scrypt::Identity::new(PASSPHRASE.into());
         passphrase.set_max_work_factor(WORK_FACTOR);
         let key = fs::read(folder.join("key.age")).unwrap();
         let key = String::from_utf8(age::decrypt(&passphrase, &key).unwrap()).unwrap();
-        let identity: pq::Identity = key
-            .lines()
+        key.lines()
             .find(|line| !line.starts_with('#'))
             .unwrap()
             .parse()
-            .unwrap();
+            .unwrap()
+    }
+
+    fn open_visit(folder: &Path) -> OpenedVisit {
+        let identity = open_key(folder);
         let open = |path: PathBuf| age::decrypt(&identity, &fs::read(path).unwrap()).unwrap();
 
         let mut names: Vec<_> = fs::read_dir(folder)
@@ -862,15 +875,16 @@ mod tests {
             end: end.then(|| serde_json::from_slice(&open(folder.join("end.age"))).unwrap()),
             segments: audio
                 .iter()
-                .map(|name| {
-                    let wav = open(folder.join(name));
-                    let reader = hound::WavReader::new(wav.as_slice()).unwrap();
-                    let spec = reader.spec();
-                    assert_eq!((spec.channels, spec.sample_rate), (1, RATE));
-                    reader.into_samples().map(Result::unwrap).collect()
-                })
+                .map(|name| samples_in(&open(folder.join(name))))
                 .collect(),
         }
+    }
+
+    fn samples_in(wav: &[u8]) -> Vec<i16> {
+        let reader = hound::WavReader::new(wav).unwrap();
+        let spec = reader.spec();
+        assert_eq!((spec.channels, spec.sample_rate), (1, RATE));
+        reader.into_samples().map(Result::unwrap).collect()
     }
 
     #[test]
@@ -1386,30 +1400,57 @@ mod tests {
         else {
             panic!("{status:?}");
         };
-        let sample_count = segments.iter().map(|s| s.len() as u64).sum::<u64>();
-        let duration_ms = sample_count * 1000 / u64::from(RATE);
-        assert_eq!(saved.duration_ms, duration_ms);
+        assert_eq!(saved.folder, folder);
+        assert_eq!(saved.duration_ms, duration_ms(segments));
 
         let opened = open_visit(&folder);
         assert_eq!(opened.segments, segments);
-        let end = opened.end.unwrap();
-        assert_eq!(end["segments"], segments.len());
-        assert_eq!(end["durationMs"], duration_ms);
-        assert_eq!(end["interruption"], "storage");
+        assert_ended_by_storage(&opened.end.unwrap(), segments);
+        assert_library_opens(rig.home.path(), segments, true);
+    }
 
-        let id = folder.file_name().unwrap().to_str().unwrap().to_string();
-        let id = VisitId::try_from(id).unwrap();
-        let visit = UnlockedVisit::unlock(rig.home.path(), &id, PASSPHRASE.into()).unwrap();
-        assert_eq!(visit.total_samples(), sample_count);
-        let mut position = 0;
-        for segment in segments {
-            assert_eq!(visit.read_from(position).as_deref(), Some(*segment));
-            position += segment.len() as u64;
-        }
+    fn duration_ms(segments: &[&[i16]]) -> u64 {
+        segments.iter().map(|part| part.len() as u64).sum::<u64>() * 1000 / u64::from(RATE)
+    }
+
+    fn assert_ended_by_storage(end: &Value, segments: &[&[i16]]) {
+        assert_eq!(end["segments"], segments.len());
+        assert_eq!(end["durationMs"], duration_ms(segments));
+        assert_eq!(end["interruption"], "storage");
+    }
+
+    fn assert_library_opens(home: &Path, segments: &[&[i16]], has_end: bool) {
+        let listing = serde_json::to_value(saved_visits::list(home).unwrap()).unwrap();
+        assert_eq!(listing["skipped"], 0);
+        assert_eq!(listing["visits"].as_array().unwrap().len(), 1);
+        let listed = &listing["visits"][0];
+        assert_eq!(listed["audioFiles"], segments.len());
+        assert_eq!(listed["hasEndFile"], has_end);
+
+        let id: VisitId = serde_json::from_value(listed["id"].clone()).unwrap();
+        let visit = UnlockedVisit::unlock(home, &id, PASSPHRASE.into()).unwrap();
         let details = serde_json::to_value(visit.details()).unwrap();
-        assert_eq!(details["durationMs"], duration_ms);
+        let ending = if has_end {
+            json!({ "kind": "interrupted", "reason": "storage" })
+        } else {
+            json!({ "kind": "noRecord" })
+        };
+        assert_eq!(details["ending"], ending);
+        assert_eq!(details["durationMs"], duration_ms(segments));
+        assert_eq!(details["playable"], true);
         assert_eq!(details["missingParts"], 0);
         assert_eq!(details["mismatched"], false);
+
+        let mut position = 0;
+        for segment in segments {
+            assert!(
+                visit.read_from(position).as_deref() == Some(*segment),
+                "wrong audio at sample {position}"
+            );
+            position += segment.len() as u64;
+        }
+        assert_eq!(visit.total_samples(), position);
+        assert!(visit.read_from(position).is_none_or(|rest| rest.is_empty()));
     }
 
     #[cfg(unix)]
@@ -1451,27 +1492,161 @@ mod tests {
         survives_sync_failure(&rig, restricted, event, &expected);
     }
 
-    const CRASH_TEST: &str = "recording::tests::completed_segments_survive_abrupt_process_death";
-    const CRASH_CHILD_ARGS: [&str; 3] = [CRASH_TEST, "--exact", "--nocapture"];
+    fn assert_no_plaintext(folder: &Path, audio: &[i16]) {
+        const STRETCH: usize = 16;
+        let pcm: Vec<u8> = audio.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let stretches: HashSet<_> = pcm.as_chunks::<STRETCH>().0.iter().copied().collect();
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                assert_no_plaintext(&path, audio);
+                continue;
+            }
+            let bytes = fs::read(&path).unwrap();
+            assert!(bytes.starts_with(b"age-encryption.org/v1\n"), "{path:?}");
+            assert!(
+                !bytes
+                    .windows(12)
+                    .any(|w| w.starts_with(b"RIFF") && w.ends_with(b"WAVE")),
+                "WAV in {path:?}"
+            );
+            let leaked = bytes.windows(STRETCH).any(|w| stretches.contains(w));
+            assert!(!leaked, "audio samples in {path:?}");
+        }
+    }
+
+    fn assert_save_failure_keeps(kept: usize, failed_segment: u32, stage: Stage, effect: Effect) {
+        let fault = Fault::new(failed_segment, stage, effect);
+        let rig = Rig::recording_with(FakeState {
+            fault_on_recording_thread: Some(fault.clone()),
+            ..FakeState::default()
+        });
+        let audio = rising_audio_with_partial_tail();
+        rig.hear(0, &audio);
+        let status = rig.wait_until_ended();
+        assert!(!rig.is_listening());
+        rig.hear(500, &speech(100));
+        thread::sleep(TICK * 2);
+        assert_eq!(rig.recorder.status(), status);
+        assert_eq!(rig.times_opened(), 1);
+        assert_no_plaintext(rig.home.path(), &audio);
+
+        let Status::Interrupted {
+            reason: Interruption::Storage,
+            saved,
+        } = status
+        else {
+            panic!("{status:?}");
+        };
+        if kept == 0 {
+            assert_eq!(fault.hits(), 1);
+            assert_eq!(saved, None);
+            let left: Vec<_> = rig.visits().iter().map(|v| file_names(v)).collect();
+            assert!(left.is_empty(), "left a visit without audio: {left:?}");
+            return;
+        }
+
+        let segments: Vec<_> = audio
+            .chunks(SEGMENT_SECONDS * RATE as usize)
+            .take(kept)
+            .collect();
+        let saved = saved.unwrap();
+        assert_eq!(saved.duration_ms, duration_ms(&segments));
+        let opened = open_visit(&saved.folder);
+        assert!(opened.segments == segments, "wrong audio");
+        let has_end = !matches!(effect, Effect::DiskStaysFull);
+        let failed_writes = if has_end { 1 } else { 2 };
+        assert_eq!(fault.hits(), failed_writes);
+        assert_eq!(opened.end.is_some(), has_end);
+        if let Some(end) = opened.end {
+            assert_ended_by_storage(&end, &segments);
+        }
+        assert_library_opens(rig.home.path(), &segments, has_end);
+    }
+
+    fn file_names(folder: &Path) -> Vec<String> {
+        fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect()
+    }
+
+    const DISK_FULL: Effect = Effect::FailOnce(io::ErrorKind::StorageFull);
+    const DISK_ERROR: Effect = Effect::FailOnce(io::ErrorKind::Other);
+
+    #[test]
+    fn a_partly_written_segment_is_dropped() {
+        assert_save_failure_keeps(0, 1, Stage::PartialWrite, DISK_FULL);
+        assert_save_failure_keeps(1, 2, Stage::PartialWrite, DISK_FULL);
+    }
+
+    #[test]
+    fn a_segment_that_cannot_be_synced_is_dropped() {
+        assert_save_failure_keeps(0, 1, Stage::FileSync, DISK_FULL);
+        assert_save_failure_keeps(1, 2, Stage::FileSync, DISK_ERROR);
+    }
+
+    #[test]
+    fn a_first_segment_that_cannot_be_renamed_leaves_nothing_behind() {
+        assert_save_failure_keeps(0, 1, Stage::Rename, DISK_FULL);
+    }
+
+    #[test]
+    fn a_later_segment_that_cannot_be_renamed_is_dropped() {
+        assert_save_failure_keeps(1, 2, Stage::Rename, DISK_ERROR);
+    }
+
+    #[test]
+    fn a_renamed_segment_is_kept_when_the_folder_cannot_be_synced() {
+        assert_save_failure_keeps(1, 1, Stage::FolderSync, DISK_ERROR);
+        assert_save_failure_keeps(2, 2, Stage::FolderSync, DISK_FULL);
+    }
+
+    #[test]
+    fn a_disk_that_stays_full_keeps_the_audio_without_an_end_record() {
+        assert_save_failure_keeps(0, 1, Stage::PartialWrite, Effect::DiskStaysFull);
+        assert_save_failure_keeps(2, 3, Stage::PartialWrite, Effect::DiskStaysFull);
+    }
+
     const CRASH_CHILD_DIR: &str = "PATIENT_SIDE_SCRIBE_CRASH_TEST_DIR";
     const CRASH_EXIT_CODE: i32 = 86;
     const CRASH_SEGMENTS: usize = 3;
     const SAVED_SECONDS: usize = CRASH_SEGMENTS * SEGMENT_SECONDS;
+
+    fn crash_child_args(test: &str) -> [String; 3] {
+        let test = format!("recording::tests::{test}");
+        [test, "--exact".into(), "--nocapture".into()]
+    }
 
     fn rising_audio_with_partial_tail() -> Vec<i16> {
         let samples = SAVED_SECONDS * RATE as usize + RATE as usize / 2;
         (0..samples).map(|n| (n / 4) as i16).collect()
     }
 
-    fn record_then_die(dir: &Path) -> ! {
+    #[derive(Clone, Copy)]
+    enum CrashAt {
+        BetweenSegments,
+        DuringThirdSegment(Stage),
+    }
+
+    fn record_then_die(test: &str, dir: &Path, crash: CrashAt) -> ! {
         assert!(
-            env::args_os().skip(1).eq(CRASH_CHILD_ARGS)
+            env::args().skip(1).eq(crash_child_args(test))
                 && same_file::is_same_file(env::current_dir().unwrap(), dir).unwrap(),
             "refusing to exit outside the isolated recording test child"
         );
+        let fault = match crash {
+            CrashAt::BetweenSegments => None,
+            CrashAt::DuringThirdSegment(stage) => {
+                Some(Fault::new(3, stage, Effect::Exit(CRASH_EXIT_CODE)))
+            }
+        };
         let rig = Rig {
             home: tempdir_in(dir).unwrap(),
-            ..Rig::new()
+            ..Rig::with(FakeState {
+                fault_on_recording_thread: fault,
+                ..FakeState::default()
+            })
         };
         rig.start(&rig.answer(true)).unwrap();
         rig.wait_for(|status| matches!(status, Status::Recording(_)));
@@ -1479,6 +1654,10 @@ mod tests {
         rig.hear(0, &audio);
         let input_ms = audio.len() as u64 * 1000 / u64::from(RATE);
         rig.wait_for(|status| matches!(status, Status::Recording(p) if p.elapsed_ms == input_ms));
+        assert!(
+            matches!(crash, CrashAt::BetweenSegments),
+            "the fault did not happen"
+        );
 
         let id = only_entry(&rig.home.path().join("Patient Side Scribe/visits"));
         let id = VisitId::try_from(id.file_name().unwrap().to_str().unwrap().to_string()).unwrap();
@@ -1495,15 +1674,14 @@ mod tests {
         path
     }
 
-    #[test]
-    fn completed_segments_survive_abrupt_process_death() {
+    fn run_crash_child(test: &str, crash: CrashAt) -> TempDir {
         if let Some(dir) = env::var_os(CRASH_CHILD_DIR) {
-            record_then_die(Path::new(&dir));
+            record_then_die(test, Path::new(&dir), crash);
         }
 
         let dir = tempdir().unwrap();
         let mut child = Command::new(env::current_exe().unwrap())
-            .args(CRASH_CHILD_ARGS)
+            .args(crash_child_args(test))
             .current_dir(dir.path())
             .env(CRASH_CHILD_DIR, dir.path())
             .stdin(Stdio::null())
@@ -1524,35 +1702,52 @@ mod tests {
         };
         assert_eq!(exit.code(), Some(CRASH_EXIT_CODE), "{exit}");
 
+        dir
+    }
+
+    fn assert_crash_keeps(kept: usize, test: &str, crash: CrashAt) -> (TempDir, PathBuf) {
+        let dir = run_crash_child(test, crash);
         let home = only_entry(dir.path());
-        let listing = serde_json::to_value(saved_visits::list(&home).unwrap()).unwrap();
-        assert_eq!(listing["skipped"], 0);
-        assert_eq!(listing["visits"].as_array().unwrap().len(), 1);
-        let listed = &listing["visits"][0];
-        assert_eq!(listed["audioFiles"], CRASH_SEGMENTS);
-        assert_eq!(listed["hasEndFile"], false);
-
-        let id: VisitId = serde_json::from_value(listed["id"].clone()).unwrap();
-        let visit = UnlockedVisit::unlock(&home, &id, PASSPHRASE.into()).unwrap();
-        let details = serde_json::to_value(visit.details()).unwrap();
-        assert_eq!(details["ending"], json!({ "kind": "noRecord" }));
-        assert_eq!(details["durationMs"], SAVED_SECONDS * 1000);
-        assert_eq!(details["playable"], true);
-        assert_eq!(details["missingParts"], 0);
-        assert_eq!(details["mismatched"], false);
-
         let audio = rising_audio_with_partial_tail();
-        let (saved, _unsaved_tail) = audio.split_at(SAVED_SECONDS * RATE as usize);
-        assert_eq!(visit.total_samples(), saved.len() as u64);
-        let mut position = 0;
-        for segment in saved.chunks(SEGMENT_SECONDS * RATE as usize) {
-            assert!(
-                visit.read_from(position).as_deref() == Some(segment),
-                "wrong audio at sample {position}"
-            );
-            position += segment.len() as u64;
-        }
-        assert_eq!(visit.read_from(position), None);
+        assert_no_plaintext(&home, &audio);
+        let segments: Vec<_> = audio
+            .chunks(SEGMENT_SECONDS * RATE as usize)
+            .take(kept)
+            .collect();
+        assert_library_opens(&home, &segments, false);
+        let folder = only_entry(&home.join("Patient Side Scribe/visits"));
+        (dir, folder)
+    }
+
+    fn decrypt_partial_third_segment(folder: &Path) -> Option<Vec<i16>> {
+        assert!(!folder.join("audio-000003.wav.age").exists());
+        let ciphertext = fs::read(folder.join("audio-000003.wav.age.partial")).unwrap();
+        let wav = age::decrypt(&open_key(folder), &ciphertext).ok()?;
+        Some(samples_in(&wav))
+    }
+
+    #[test]
+    fn completed_segments_survive_abrupt_process_death() {
+        let test = "completed_segments_survive_abrupt_process_death";
+        assert_crash_keeps(CRASH_SEGMENTS, test, CrashAt::BetweenSegments);
+    }
+
+    #[test]
+    fn dying_during_a_write_keeps_the_segments_before_it() {
+        let test = "dying_during_a_write_keeps_the_segments_before_it";
+        let (_dir, folder) =
+            assert_crash_keeps(2, test, CrashAt::DuringThirdSegment(Stage::PartialWrite));
+        assert_eq!(decrypt_partial_third_segment(&folder), None);
+    }
+
+    #[test]
+    fn dying_before_a_rename_keeps_the_segments_before_it() {
+        let test = "dying_before_a_rename_keeps_the_segments_before_it";
+        let (_dir, folder) =
+            assert_crash_keeps(2, test, CrashAt::DuringThirdSegment(Stage::Rename));
+        let segment = SEGMENT_SECONDS * RATE as usize;
+        let third = &rising_audio_with_partial_tail()[2 * segment..3 * segment];
+        assert!(decrypt_partial_third_segment(&folder).as_deref() == Some(third));
     }
 
     #[test]

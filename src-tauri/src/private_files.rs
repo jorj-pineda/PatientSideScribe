@@ -14,6 +14,9 @@ use age::{
     DecryptError, EncryptError,
 };
 
+#[cfg(test)]
+use crate::faults;
+
 /// Folders from the home folder down to the visits. Desktop and Documents are
 /// avoided because iCloud Drive and OneDrive often sync them.
 pub const VISITS: [&str; 2] = ["Patient Side Scribe", "visits"];
@@ -120,11 +123,20 @@ pub fn write_new(path: &Path, ciphertext: &[u8]) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(path)?;
 
-    let written = file.write_all(ciphertext).and_then(|()| file.sync_all());
+    let written = write_and_sync(&mut file, ciphertext);
     drop(file);
     if written.is_err() {
         // Best effort. A leftover fragment is ciphertext that the user can delete.
         let _ = fs::remove_file(path);
     }
     written
+}
+
+fn write_and_sync(file: &mut File, ciphertext: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    faults::check_write(file, ciphertext)?;
+    file.write_all(ciphertext)?;
+    #[cfg(test)]
+    faults::check(faults::Stage::FileSync)?;
+    file.sync_all()
 }

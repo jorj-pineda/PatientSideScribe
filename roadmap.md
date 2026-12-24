@@ -84,12 +84,27 @@ visit can be saved, reopened, and deleted offline without microphone access.
       for a first and a later segment.
 - [x] Reopen every completed segment after the recording process dies without
       cleaning up. Tested on macOS with synthetic audio by ending a separate
-      process between segment writes. The unfinished segment is lost. This does
-      not show what survives a power loss or a full disk.
-- [ ] Test crashes during writes, power loss, disk exhaustion, device disconnection,
-      and sleep. On phones,
-      keep recording through screen lock and app switching. Provide persistent
-      status and a stop control where supported. Test calls and route changes.
+      process between segment writes. The unfinished segment is lost.
+- [x] Simulate write failures with synthetic audio in temporary folders on macOS.
+      For segments 1 and 2, simulate a full disk halfway through the encrypted
+      write. For file sync and rename, simulate a full disk on segment 1 and
+      a generic I/O error on segment 2. Reverse those errors for folder sync
+      after rename.
+      The recorder reports a storage error and stops. Only segments renamed
+      before the error count toward playback. Cleanup of unpublished files is
+      best effort. Simulate persistent disk-full errors on segments 1 and 3.
+      In the first case no visit remains. In the second, the end record also
+      fails to save, but the first two segments still unlock and play.
+- [x] Exit a separate recording process halfway through writing segment 3 and
+      after its file sync but before rename. In both macOS tests the library
+      ignores the encrypted partial file and flags the missing end record.
+      The tests compare recovered samples and scan the temporary home folders
+      for WAV headers and raw synthetic audio.
+- [ ] Verify real power loss and actual disk exhaustion.
+- [ ] Test microphone hardware, device disconnection, and sleep and wake.
+- [ ] Repeat interrupted-write tests on Windows.
+- [ ] On phones, keep recording through screen lock and app switching. Provide
+      persistent status and a stop control where supported. Test calls and route changes.
       Show any gap and require fresh confirmation if capture stops.
 - [ ] Keep recordings indefinitely by default. Offer configurable retention.
       Verify that expiry removes audio while preserving transcript references
