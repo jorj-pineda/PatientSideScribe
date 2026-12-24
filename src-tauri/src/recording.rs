@@ -1492,6 +1492,73 @@ mod tests {
         survives_sync_failure(&rig, restricted, event, &expected);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "mounts a temporary 16 MiB disk image with hdiutil"]
+    fn a_full_volume_preserves_the_first_segment() {
+        use std::io::Write;
+        use std::os::unix::fs::MetadataExt;
+
+        let scratch = tempdir().unwrap();
+        let image = scratch.path().join("test.dmg");
+        let mount = scratch.path().join("volume");
+        let create = Command::new("hdiutil")
+            .args(["create", "-size", "16m", "-fs", "HFS+"])
+            .arg(&image)
+            .status()
+            .unwrap();
+        assert!(create.success());
+        let attach = Command::new("hdiutil")
+            .args(["attach", "-nobrowse", "-mountpoint"])
+            .arg(&mount)
+            .arg(&image)
+            .status()
+            .unwrap();
+        assert!(attach.success());
+
+        let result = catch_unwind(|| {
+            let mut rig = Rig::new();
+            rig.home = tempdir_in(&mount).unwrap();
+            let device = |path: &Path| fs::metadata(path).unwrap().dev();
+            assert_ne!(device(rig.home.path()), device(scratch.path()));
+            let mut filler = fs::File::create(mount.join("filler")).unwrap();
+            assert_eq!(filler.metadata().unwrap().dev(), device(rig.home.path()));
+            rig.start(&rig.answer(true)).unwrap();
+            rig.wait_for(|status| matches!(status, Status::Recording(_)));
+            let audio = rising_audio_with_partial_tail();
+            let (first, rest) = audio.split_at(SEGMENT_SECONDS * RATE as usize);
+            rig.hear(0, first);
+            wait_for_first_saved_segment(&rig);
+
+            let block = [1; 4096];
+            let full =
+                (0..16 * 1024 * 1024 / block.len()).try_for_each(|_| filler.write_all(&block));
+            assert_eq!(full.unwrap_err().kind(), io::ErrorKind::StorageFull);
+            rig.hear(500, rest);
+            let status = rig.wait_until_ended();
+            let Status::Interrupted {
+                reason: Interruption::Storage,
+                saved: Some(saved),
+            } = status
+            else {
+                panic!("{status:?}");
+            };
+            assert!(!rig.is_listening());
+            assert_eq!(saved.duration_ms, duration_ms(&[first]));
+            assert_no_plaintext(rig.home.path(), &audio);
+            assert_library_opens(rig.home.path(), &[first], false);
+        });
+        let detach = Command::new("hdiutil")
+            .arg("detach")
+            .arg(&mount)
+            .status()
+            .unwrap();
+        assert!(detach.success());
+        if let Err(error) = result {
+            std::panic::resume_unwind(error);
+        }
+    }
+
     fn assert_no_plaintext(folder: &Path, audio: &[i16]) {
         const STRETCH: usize = 16;
         let pcm: Vec<u8> = audio.iter().flat_map(|s| s.to_le_bytes()).collect();
