@@ -1519,7 +1519,6 @@ mod tests {
         survives_sync_failure(&rig, restricted, event, &[&samples]);
     }
 
-    #[cfg(unix)]
     fn wait_for_first_saved_segment(rig: &Rig) {
         let segment_ms = SEGMENT_SECONDS as u64 * 1000;
         rig.wait_for(|status| matches!(status, Status::Recording(p) if p.elapsed_ms == segment_ms));
@@ -1559,7 +1558,6 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     fn assert_full_volume_recovery(filesystem: &str, size_mib: usize) -> (usize, bool) {
-        use std::io::Write;
         use std::os::unix::fs::MetadataExt;
 
         let scratch = tempdir().unwrap();
@@ -1586,46 +1584,11 @@ mod tests {
         assert!(attach.success());
 
         let result = catch_unwind(|| {
-            let mut rig = Rig::new();
-            rig.home = tempdir_in(&mount).unwrap();
-            let device = |path: &Path| fs::metadata(path).unwrap().dev();
-            assert_ne!(device(rig.home.path()), device(scratch.path()));
-            let mut filler = fs::File::create(mount.join("filler")).unwrap();
-            assert_eq!(filler.metadata().unwrap().dev(), device(rig.home.path()));
-            rig.start(&rig.answer(true)).unwrap();
-            rig.wait_for(|status| matches!(status, Status::Recording(_)));
-            let segment = SEGMENT_SECONDS * RATE as usize;
-            let audio: Vec<_> = (0..10 * segment).map(|n| n as i16).collect();
-            let (first, rest) = audio.split_at(segment);
-            rig.hear(0, first);
-            wait_for_first_saved_segment(&rig);
-
-            let block = [1; 4096];
-            let blocks = size_mib * 1024 * 1024 / block.len();
-            let full = (0..blocks).try_for_each(|_| filler.write_all(&block));
-            assert_eq!(full.unwrap_err().kind(), io::ErrorKind::StorageFull);
-            rig.hear(500, rest);
-            let status = rig.wait_until_ended();
-            let Status::Interrupted {
-                reason: Interruption::Storage,
-                saved: Some(saved),
-            } = status
-            else {
-                panic!("{status:?}");
-            };
-            assert!(!rig.is_listening());
-            assert_no_plaintext(rig.home.path(), &audio);
-            let opened = open_visit(&saved.folder);
-            let count = opened.segments.len();
-            assert!((1..=audio.len() / segment).contains(&count));
-            let expected: Vec<_> = audio.chunks_exact(segment).take(count).collect();
-            assert_eq!(saved.duration_ms, duration_ms(&expected));
-            if let Some(end) = &opened.end {
-                assert_ended_by_storage(end, &expected);
-            }
-            let has_end = opened.end.is_some();
-            assert_library_opens(rig.home.path(), &expected, has_end);
-            (count, has_end)
+            assert_ne!(
+                fs::metadata(&mount).unwrap().dev(),
+                fs::metadata(scratch.path()).unwrap().dev()
+            );
+            check_full_volume(&mount, size_mib)
         });
         let detach = Command::new("hdiutil")
             .arg("detach")
@@ -1634,6 +1597,93 @@ mod tests {
             .unwrap();
         assert!(detach.success());
         result.unwrap_or_else(|error| std::panic::resume_unwind(error))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires elevated DiskPart access to mount a temporary NTFS disk"]
+    fn a_full_ntfs_volume_preserves_the_first_segment() {
+        use std::os::windows::fs::MetadataExt;
+
+        let scratch = tempdir().unwrap();
+        let mount = scratch.path().join("volume");
+        fs::create_dir(&mount).unwrap();
+        let image = scratch.path().join("test.vhd");
+        let script = scratch.path().join("diskpart.txt");
+        let diskpart = |commands: String| {
+            fs::write(&script, commands).unwrap();
+            Command::new("diskpart.exe")
+                .arg("/s")
+                .arg(&script)
+                .status()
+                .unwrap()
+        };
+        let size_mib = 64;
+        let select = format!("select vdisk file=\"{}\"", image.display());
+        let setup = diskpart(format!(
+            "create vdisk file=\"{}\" maximum={size_mib} type=fixed\r\n\
+                 {select}\r\nattach vdisk\r\ncreate partition primary\r\n\
+                 format fs=ntfs quick label=ScribeTest\r\nassign mount=\"{}\"\r\n",
+            image.display(),
+            mount.display()
+        ));
+        let setup_finished = Instant::now();
+        let result = catch_unwind(|| {
+            assert!(setup.success());
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            let attrs = fs::symlink_metadata(&mount).unwrap().file_attributes();
+            assert_ne!(attrs & FILE_ATTRIBUTE_REPARSE_POINT, 0);
+            check_full_volume(&mount, size_mib);
+        });
+        if image.exists() {
+            // DiskPart requires 15 seconds between scripts for shutdown.
+            thread::sleep(Duration::from_secs(15).saturating_sub(setup_finished.elapsed()));
+            assert!(diskpart(format!("{select}\r\ndetach vdisk\r\n")).success());
+        }
+        result.unwrap_or_else(|error| std::panic::resume_unwind(error));
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn check_full_volume(mount: &Path, size_mib: usize) -> (usize, bool) {
+        use std::io::Write;
+
+        let mut rig = Rig::new();
+        rig.home = tempdir_in(mount).unwrap();
+        let mut filler = tempfile::tempfile_in(mount).unwrap();
+        rig.start(&rig.answer(true)).unwrap();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        let segment = SEGMENT_SECONDS * RATE as usize;
+        let audio: Vec<_> = (0..10 * segment).map(|n| n as i16).collect();
+        let (first, rest) = audio.split_at(segment);
+        rig.hear(0, first);
+        wait_for_first_saved_segment(&rig);
+
+        let block = [1; 4096];
+        let blocks = size_mib * 1024 * 1024 / block.len();
+        let full = (0..blocks).try_for_each(|_| filler.write_all(&block));
+        assert_eq!(full.unwrap_err().kind(), io::ErrorKind::StorageFull);
+        rig.hear(500, rest);
+        let status = rig.wait_until_ended();
+        let Status::Interrupted {
+            reason: Interruption::Storage,
+            saved: Some(saved),
+        } = status
+        else {
+            panic!("{status:?}");
+        };
+        assert!(!rig.is_listening());
+        assert_no_plaintext(rig.home.path(), &audio);
+        let opened = open_visit(&saved.folder);
+        let count = opened.segments.len();
+        assert!((1..=audio.len() / segment).contains(&count));
+        let expected: Vec<_> = audio.chunks_exact(segment).take(count).collect();
+        assert_eq!(saved.duration_ms, duration_ms(&expected));
+        if let Some(end) = &opened.end {
+            assert_ended_by_storage(end, &expected);
+        }
+        let has_end = opened.end.is_some();
+        assert_library_opens(rig.home.path(), &expected, has_end);
+        (count, has_end)
     }
 
     fn assert_no_plaintext(folder: &Path, audio: &[i16]) {
