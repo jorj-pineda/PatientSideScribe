@@ -934,7 +934,7 @@ mod tests {
             opened.visit,
             json!({
                 "format": "patient-side-scribe-visit",
-                "version": 1,
+                "version": 2,
                 "profileId": "0f6d1b52-93c7-4d0e-8a41-5e7c2f9b6d38",
                 "visitId": id,
                 "consent": {
