@@ -100,7 +100,13 @@ visit can be saved, reopened, and deleted offline without microphone access.
       ignores the encrypted partial file and flags the missing end record.
       The tests compare recovered samples and scan the temporary home folders
       for WAV headers and raw synthetic audio.
-- [ ] Verify real power loss and actual disk exhaustion.
+- [x] Exhaust a temporary 16 MiB HFS+ volume on macOS after saving five
+      seconds of synthetic audio. The recorder reports a storage interruption.
+      With the volume still full, the library unlocks the visit, reports the
+      missing end record and plays exactly the first segment. The test checks
+      the recording folder for plaintext audio. To repeat it on macOS, run
+      `cargo test --manifest-path src-tauri/Cargo.toml a_full_volume_preserves_the_first_segment -- --ignored`.
+- [ ] Verify real power loss and repeat volume exhaustion on APFS and Windows.
 - [ ] Test microphone hardware, device disconnection, and sleep and wake.
 - [x] Verify interrupted writes on hosted Windows with synthetic audio in CI.
       The partial write, file sync, rename, persistent disk-full and abrupt
