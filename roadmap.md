@@ -74,6 +74,9 @@ visit can be saved, reopened, and deleted offline without microphone access.
       prompt, a refusal, sleep, screen lock, and a disconnected device.
 - [x] Play recordings in the app. List and delete them there. Tested on macOS
       with synthetic recordings.
+- [x] Check each segment's position before playback in version 2 recordings.
+      Tests swap and duplicate full synthetic segments with and without an end
+      record. A version 1 fixture still plays and can be deleted.
 - [x] Lock an unlocked recording after 5 minutes without playback or use of the
       playback controls, including time asleep. Tested with synthetic recordings
       and simulated clocks.
