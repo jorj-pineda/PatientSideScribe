@@ -2811,6 +2811,7 @@ dependencies = [
  "cpal",
  "getrandom 0.4.4",
  "hound",
+ "libc",
  "objc2",
  "objc2-av-foundation",
  "rtrb",

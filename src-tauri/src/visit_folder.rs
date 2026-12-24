@@ -237,9 +237,21 @@ impl VisitFolder {
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(test)]
     faults::check(faults::Stage::Rename)?;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_vendor = "apple")))]
     {
         fs::rename(from, to)
+    }
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+        let from = CString::new(from.as_os_str().as_bytes())?;
+        let to = CString::new(to.as_os_str().as_bytes())?;
+        // SAFETY: Both paths are NUL-terminated and live through the call.
+        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
     #[cfg(windows)]
     {

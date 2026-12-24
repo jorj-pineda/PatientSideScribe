@@ -1392,9 +1392,9 @@ mod tests {
         assert!(!rig.is_listening());
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_vendor = "apple"))]
     #[test]
-    fn a_conflicting_segment_is_not_overwritten_on_windows() {
+    fn a_conflicting_segment_is_not_overwritten() {
         let rig = Rig::recording();
         let samples = speech(SEGMENT_SECONDS * RATE as usize);
         rig.hear(0, &samples);
