@@ -127,8 +127,8 @@ unreadable, so keep the folder together if you move it.
   microphone's own rate. One hour at 48 kHz takes about 350 MB.
 - CI runs recording tests on macOS and Windows using synthetic audio and
   simulated failures. Recording and playback on physical Windows, Linux, and
-  mobile devices remain untested. A separate macOS test recovered saved audio
-  after a temporary HFS+ volume filled up. We haven't tested power loss,
+  mobile devices remain untested. Separate macOS tests recovered saved audio
+  after temporary APFS and HFS+ volumes filled up. We haven't tested power loss,
   sleep, screen lock, or a disconnected microphone on real hardware.
 - On Windows, the app syncs each file to disk but not the folder that lists it.
   The newest files may be missing after a power loss.

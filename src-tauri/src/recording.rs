@@ -1496,6 +1496,18 @@ mod tests {
     #[test]
     #[ignore = "mounts a temporary 16 MiB disk image with hdiutil"]
     fn a_full_volume_preserves_the_first_segment() {
+        assert_eq!(assert_full_volume_recovery("HFS+", 16), (1, false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "mounts a temporary 64 MiB disk image with hdiutil"]
+    fn a_full_apfs_volume_preserves_the_first_segment() {
+        assert_full_volume_recovery("APFS", 64);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn assert_full_volume_recovery(filesystem: &str, size_mib: usize) -> (usize, bool) {
         use std::io::Write;
         use std::os::unix::fs::MetadataExt;
 
@@ -1503,7 +1515,13 @@ mod tests {
         let image = scratch.path().join("test.dmg");
         let mount = scratch.path().join("volume");
         let create = Command::new("hdiutil")
-            .args(["create", "-size", "16m", "-fs", "HFS+"])
+            .args([
+                "create",
+                "-size",
+                &format!("{size_mib}m"),
+                "-fs",
+                filesystem,
+            ])
             .arg(&image)
             .status()
             .unwrap();
@@ -1525,14 +1543,15 @@ mod tests {
             assert_eq!(filler.metadata().unwrap().dev(), device(rig.home.path()));
             rig.start(&rig.answer(true)).unwrap();
             rig.wait_for(|status| matches!(status, Status::Recording(_)));
-            let audio = rising_audio_with_partial_tail();
-            let (first, rest) = audio.split_at(SEGMENT_SECONDS * RATE as usize);
+            let segment = SEGMENT_SECONDS * RATE as usize;
+            let audio: Vec<_> = (0..10 * segment).map(|n| n as i16).collect();
+            let (first, rest) = audio.split_at(segment);
             rig.hear(0, first);
             wait_for_first_saved_segment(&rig);
 
             let block = [1; 4096];
-            let full =
-                (0..16 * 1024 * 1024 / block.len()).try_for_each(|_| filler.write_all(&block));
+            let blocks = size_mib * 1024 * 1024 / block.len();
+            let full = (0..blocks).try_for_each(|_| filler.write_all(&block));
             assert_eq!(full.unwrap_err().kind(), io::ErrorKind::StorageFull);
             rig.hear(500, rest);
             let status = rig.wait_until_ended();
@@ -1544,9 +1563,18 @@ mod tests {
                 panic!("{status:?}");
             };
             assert!(!rig.is_listening());
-            assert_eq!(saved.duration_ms, duration_ms(&[first]));
             assert_no_plaintext(rig.home.path(), &audio);
-            assert_library_opens(rig.home.path(), &[first], false);
+            let opened = open_visit(&saved.folder);
+            let count = opened.segments.len();
+            assert!((1..=audio.len() / segment).contains(&count));
+            let expected: Vec<_> = audio.chunks_exact(segment).take(count).collect();
+            assert_eq!(saved.duration_ms, duration_ms(&expected));
+            if let Some(end) = &opened.end {
+                assert_ended_by_storage(end, &expected);
+            }
+            let has_end = opened.end.is_some();
+            assert_library_opens(rig.home.path(), &expected, has_end);
+            (count, has_end)
         });
         let detach = Command::new("hdiutil")
             .arg("detach")
@@ -1554,9 +1582,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(detach.success());
-        if let Err(error) = result {
-            std::panic::resume_unwind(error);
-        }
+        result.unwrap_or_else(|error| std::panic::resume_unwind(error))
     }
 
     fn assert_no_plaintext(folder: &Path, audio: &[i16]) {

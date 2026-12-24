@@ -104,9 +104,15 @@ visit can be saved, reopened, and deleted offline without microphone access.
       seconds of synthetic audio. The recorder reports a storage interruption.
       With the volume still full, the library unlocks the visit, reports the
       missing end record and plays exactly the first segment. The test checks
-      the recording folder for plaintext audio. To repeat it on macOS, run
-      `cargo test --manifest-path src-tauri/Cargo.toml a_full_volume_preserves_the_first_segment -- --ignored`.
-- [ ] Verify real power loss and repeat volume exhaustion on APFS and Windows.
+      the recording folder for plaintext audio.
+- [x] Repeat on a temporary 64 MiB APFS volume. In the first run, the recorder
+      reported 15 seconds saved, including 10 seconds after the filler file
+      ran out of space. The saved duration can vary. Verify the storage
+      interruption, the first segment and every subsequent published segment
+      against the synthetic samples. Check the saved duration and whether
+      the library correctly reports the end record. Run both tests on macOS
+      with `cargo test --manifest-path src-tauri/Cargo.toml volume_preserves_the_first_segment -- --ignored --test-threads=1`.
+- [ ] Verify real power loss and repeat volume exhaustion on Windows.
 - [ ] Test microphone hardware, device disconnection, and sleep and wake.
 - [x] Verify interrupted writes on hosted Windows with synthetic audio in CI.
       The partial write, file sync, rename, persistent disk-full and abrupt
