@@ -19,8 +19,9 @@ use crate::{
     },
     recording::Interruption,
     visit_folder::{
-        audio_file, EndRecord, VisitRecord, END_FILE, END_FORMAT, KEY_FILE, PARTIAL_SUFFIX,
-        PROFILE_ID, SEGMENT_SECONDS, VERSION, VISIT_FILE, VISIT_FORMAT,
+        audio_file, has_segment_number, EndRecord, VisitRecord, END_FILE, END_FORMAT, END_VERSION,
+        KEY_FILE, PARTIAL_SUFFIX, PROFILE_ID, SEGMENT_SECONDS, VISIT_FILE, VISIT_FORMAT,
+        VISIT_VERSION,
     },
 };
 
@@ -273,6 +274,7 @@ pub struct UnlockedVisit {
     home: PathBuf,
     details: VisitDetails,
     identity: pq::Identity,
+    numbered_segments: bool,
     audio: Option<Audio>,
     /// Holds the exclusive lock described in `visit_folder`.
     key_file: File,
@@ -298,15 +300,15 @@ impl UnlockedVisit {
         let bytes = decrypt(&folder, VISIT_FILE, MAX_RECORD_BYTES, &identity)?;
         let visit: VisitRecord =
             serde_json::from_slice(&bytes).map_err(|_| LibraryError::Unreadable)?;
-        let found = (
-            visit.format,
-            visit.version,
-            visit.profile_id,
-            visit.visit_id,
-        );
-        if found != (VISIT_FORMAT, VERSION, PROFILE_ID, id.0.as_str()) {
+        let found = (visit.format, visit.profile_id, visit.visit_id);
+        if found != (VISIT_FORMAT, PROFILE_ID, id.0.as_str()) {
             return Err(LibraryError::Unreadable);
         }
+        let numbered_segments = match visit.version {
+            1 => false,
+            VISIT_VERSION => true,
+            _ => return Err(LibraryError::Unreadable),
+        };
 
         let files = SavedFiles::find(&folder)?;
         let end_bytes = files
@@ -315,7 +317,7 @@ impl UnlockedVisit {
         let end = end_bytes.as_ref().map(|bytes| {
             let end: EndRecord = serde_json::from_slice(bytes.as_ref().ok()?).ok()?;
             let found = (end.format, end.version, end.visit_id);
-            (found == (END_FORMAT, VERSION, id.0.as_str()) && end.segments <= MAX_SEGMENTS)
+            (found == (END_FORMAT, END_VERSION, id.0.as_str()) && end.segments <= MAX_SEGMENTS)
                 .then_some(end)
         });
         let ending = match &end {
@@ -342,6 +344,7 @@ impl UnlockedVisit {
                 mismatched: false,
             },
             identity,
+            numbered_segments,
             audio: None,
             key_file,
         };
@@ -439,6 +442,9 @@ impl UnlockedVisit {
         let folder = find_visit(&self.home, &self.details.id).ok()?;
         let name = audio_file(number);
         let bytes = decrypt(&folder, &name, MAX_AUDIO_BYTES, &self.identity).ok()?;
+        if self.numbered_segments && !has_segment_number(&bytes, number) {
+            return None;
+        }
         let reader = hound::WavReader::new(bytes.as_slice()).ok()?;
         let hound::WavSpec {
             channels: 1,
@@ -756,6 +762,67 @@ mod tests {
     }
 
     #[test]
+    fn rejects_swapped_and_duplicated_full_segments_with_or_without_an_end_record() {
+        for finished in [true, false] {
+            let home = tempdir().unwrap();
+            let mut recording =
+                VisitFolder::create(home.path(), PASSPHRASE.into(), &confirmed_receipt()).unwrap();
+            let folder = recording.path().to_owned();
+            let name = folder.file_name().unwrap().to_str().unwrap();
+            for value in 1..=4 {
+                recording.write_segment(RATE, &[value; 5000]).unwrap();
+            }
+            if finished {
+                recording
+                    .finish(Summary {
+                        interruption: None,
+                        duration_ms: 20_000,
+                        possible_gaps: 0,
+                    })
+                    .unwrap();
+            }
+            drop(recording);
+
+            let second = folder.join(audio_file(2));
+            let third = folder.join(audio_file(3));
+            let original = fs::read(&second).unwrap();
+            fs::copy(&third, &second).unwrap();
+            fs::write(&third, &original).unwrap();
+
+            let visit = unlock(home.path(), name).unwrap();
+            assert_eq!(
+                visit.details().ending,
+                if finished {
+                    Ending::Stopped
+                } else {
+                    Ending::NoRecord
+                }
+            );
+            assert_eq!(visit.read_from(0).unwrap(), [1; 5000]);
+            assert!(visit.read_from(5000).is_none());
+            assert!(visit.read_from(10_000).is_none());
+            assert_eq!(visit.read_from(15_000).unwrap(), [4; 5000]);
+
+            fs::write(&second, original).unwrap();
+            assert_eq!(visit.read_from(5000).unwrap(), [2; 5000]);
+            assert!(visit.read_from(10_000).is_none());
+        }
+    }
+
+    #[test]
+    fn version_two_requires_a_segment_number_even_without_an_end_record() {
+        let home = tempdir().unwrap();
+        let writer = Writer::new(home.path(), ID);
+        let mut record = visit_json(ID);
+        record["version"] = json!(2);
+        writer.json(VISIT_FILE, &record);
+        writer.audio(&speech(5000));
+        let visit = unlock(home.path(), ID).unwrap();
+        assert!(!visit.details().playable);
+        assert!(visit.read_from(0).is_none());
+    }
+
+    #[test]
     fn lists_visits_newest_first_without_the_sample_or_other_items() {
         let home = tempdir().unwrap();
         let empty = Listing {
@@ -875,7 +942,7 @@ mod tests {
         let (home, writer) = saved_home();
         for (field, value) in [
             ("format", json!("synthetic-sample")),
-            ("version", json!(2)),
+            ("version", json!(3)),
             ("profileId", json!("5b0c6c0e-6f0d-4a53-9b43-0d6f3c1f7a21")),
             ("visitId", json!(OTHER_ID)),
             ("surprise", json!(true)),

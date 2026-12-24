@@ -109,6 +109,7 @@ done
 )
 ```
 
+These commands use the file names as they are. They do not check segment order.
 The new WAV files are not encrypted. Anyone who can use your computer can play
 them, and a sync or backup service may copy them. Delete them when you are done.
 
@@ -123,9 +124,12 @@ unreadable, so keep the folder together if you move it.
 
 - Other people can see when you recorded and about how long from file dates,
   names, and sizes. The contents are encrypted.
-- The app detects missing audio files, but not two full-length files from the same
-  recording that someone swapped. After a crash there is no end record, so it also
-  cannot tell whether files are missing from the end.
+- For new recordings (version 2), the app checks the number inside each encrypted
+  WAV before playing it. If someone swaps files or copies one over another,
+  the app treats the misplaced audio as damaged. Older recordings (version 1)
+  still play, but lack this check.
+- Without an end record after a crash, the app cannot tell whether files are
+  missing from the end.
 - The app records the system's default microphone as mono WAV at that
   microphone's own rate. One hour at 48 kHz takes about 350 MB.
 - CI runs recording tests on macOS and Windows using synthetic audio and

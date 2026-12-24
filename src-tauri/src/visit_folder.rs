@@ -34,7 +34,8 @@ use crate::{
     recording::Interruption,
 };
 
-pub const VERSION: u32 = 1;
+pub const VISIT_VERSION: u32 = 2;
+pub const END_VERSION: u32 = 1;
 
 /// The one patient profile this version supports.
 pub const PROFILE_ID: &str = "0f6d1b52-93c7-4d0e-8a41-5e7c2f9b6d38";
@@ -134,7 +135,7 @@ impl VisitFolder {
                 VISIT_FILE,
                 &VisitRecord {
                     format: VISIT_FORMAT,
-                    version: VERSION,
+                    version: VISIT_VERSION,
                     profile_id: PROFILE_ID,
                     visit_id: &folder.id,
                     consent: ConsentRecord {
@@ -166,11 +167,12 @@ impl VisitFolder {
     }
 
     pub fn write_segment(&mut self, sample_rate: u32, samples: &[i16]) -> Result<(), PathError> {
+        let number = self.segments + 1;
         #[cfg(test)]
-        faults::saving_segment(self.segments + 1);
-        let wav = wav(sample_rate, samples).map_err(|_| PathError::Storage)?;
-        self.publish_encrypted(&audio_file(self.segments + 1), &wav)?;
-        self.segments += 1;
+        faults::saving_segment(number);
+        let wav = wav(number, sample_rate, samples).map_err(|_| PathError::Storage)?;
+        self.publish_encrypted(&audio_file(number), &wav)?;
+        self.segments = number;
         self.published_samples += samples.len() as u64;
         self.sync_folder()
     }
@@ -180,7 +182,7 @@ impl VisitFolder {
             END_FILE,
             &EndRecord {
                 format: END_FORMAT,
-                version: VERSION,
+                version: END_VERSION,
                 visit_id: &self.id,
                 segments: self.segments,
                 summary,
@@ -279,18 +281,39 @@ pub fn audio_file(number: u32) -> String {
     format!("audio-{number:06}.wav.age")
 }
 
-fn wav(sample_rate: u32, samples: &[i16]) -> hound::Result<Vec<u8>> {
+/// Version 2 puts the segment number in the first chunk after the RIFF/WAVE header.
+const FIRST_CHUNK: usize = 12;
+
+fn segment_chunk(number: u32) -> [u8; 12] {
+    let mut chunk = [0; 12];
+    chunk[..4].copy_from_slice(b"pssn");
+    chunk[4..8].copy_from_slice(&4_u32.to_le_bytes());
+    chunk[8..].copy_from_slice(&number.to_le_bytes());
+    chunk
+}
+
+pub fn has_segment_number(wav: &[u8], number: u32) -> bool {
+    wav.get(FIRST_CHUNK..)
+        .is_some_and(|chunks| chunks.starts_with(&segment_chunk(number)))
+}
+
+fn wav(number: u32, sample_rate: u32, samples: &[i16]) -> hound::Result<Vec<u8>> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate,
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut bytes = Cursor::new(Vec::with_capacity(44 + samples.len() * 2));
+    let mut bytes = Cursor::new(Vec::with_capacity(44 + 12 + samples.len() * 2));
     let mut writer = hound::WavWriter::new(&mut bytes, spec)?;
     for sample in samples {
         writer.write_sample(*sample)?;
     }
     writer.finalize()?;
-    Ok(bytes.into_inner())
+    let mut wav = bytes.into_inner();
+    wav.splice(FIRST_CHUNK..FIRST_CHUNK, segment_chunk(number));
+    let riff_size = u32::try_from(wav.len() - 8)
+        .map_err(|_| hound::Error::FormatError("segment exceeds RIFF size limit"))?;
+    wav[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    Ok(wav)
 }
