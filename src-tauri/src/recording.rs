@@ -1495,7 +1495,7 @@ mod tests {
     fn assert_no_plaintext(folder: &Path, audio: &[i16]) {
         const STRETCH: usize = 16;
         let pcm: Vec<u8> = audio.iter().flat_map(|s| s.to_le_bytes()).collect();
-        let stretches: HashSet<&[u8]> = pcm.chunks_exact(STRETCH).collect();
+        let stretches: HashSet<_> = pcm.as_chunks::<STRETCH>().0.iter().copied().collect();
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
