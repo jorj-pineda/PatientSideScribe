@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <title>Visit player seek regression</title>
+  <div id="player"></div>
+  <output>Running</output>
+  <script type="module">
+    import { mockIPC } from "@tauri-apps/api/mocks";
+    import { createElement } from "react";
+    import { createRoot } from "react-dom/client";
+    import { flushSync } from "react-dom";
+    import { VisitPlayer } from "../src/VisitPlayer";
+
+    // Open /fixtures/visit-player.html under npm run dev:web.
+    function click(label) {
+      const button = [...document.querySelectorAll("button")].find(b => b.textContent === label);
+      flushSync(() => button.click());
+    }
+
+    async function checkSeek(moveAgain) {
+      const calls = [];
+      let playback = { state: "paused", positionMs: 0 };
+      const firstSeek = Promise.withResolvers();
+      mockIPC((command, args) => {
+        if (command === "seek_visit") {
+          calls.push(args.positionMs);
+          playback = { ...playback, positionMs: args.positionMs };
+          if (moveAgain && calls.length === 1) return firstSeek.promise;
+        } else if (command === "play_visit") {
+          calls.push("play");
+          playback = { ...playback, state: "playing" };
+        } else if (command !== "playback_status") {
+          throw new Error(command);
+        }
+        return playback;
+      });
+
+      const root = createRoot(document.querySelector("#player"));
+      flushSync(() => root.render(createElement(VisitPlayer, {
+        language: "en",
+        visit: { id: "synthetic", durationMs: 60000 },
+        onError: (error) => calls.push(String(error)),
+      })));
+
+      click("Forward 10 seconds");
+      click("Forward 10 seconds");
+      click("Play");
+      if (moveAgain) {
+        click("Forward 10 seconds");
+        firstSeek.resolve(playback);
+      }
+      // Let any delayed seek run after playback has started.
+      await new Promise(resolve => setTimeout(resolve, 300));
+      root.unmount();
+      return calls;
+    }
+
+    const results = [await checkSeek(false), await checkSeek(true)];
+    const expected = [[20000, "play"], [20000, 30000, "play"]];
+    document.querySelector("output").textContent = JSON.stringify(results) === JSON.stringify(expected)
+      ? "Passed"
+      : "Failed: " + JSON.stringify(results);
+  </script>
+</html>

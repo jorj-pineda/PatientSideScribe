@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { type Language, messages } from "./i18n";
 import {
   pauseVisit,
@@ -14,6 +14,12 @@ const jumpMs = 10_000;
 /** Long enough that dragging the slider seeks once, not at every step. */
 const seekDelayMs = 150;
 
+type PendingSeek = {
+  positionMs: number;
+  timer: number | undefined;
+  playAfter: boolean;
+};
+
 export function VisitPlayer({
   language,
   visit,
@@ -28,6 +34,7 @@ export function VisitPlayer({
   const [playback, setPlayback] = useState<Playback>({ state: "paused", positionMs: 0 });
   /** Where the slider is until Rust has moved there. */
   const [target, setTarget] = useState<number | null>(null);
+  const pending = useRef<PendingSeek | null>(null);
   const sliderId = useId();
   const playing = playback.state === "playing";
   const position = target ?? playback.positionMs;
@@ -62,34 +69,60 @@ export function VisitPlayer({
     };
   }, [playing, id]);
 
-  useEffect(() => {
-    if (target === null) return;
-    const timer = window.setTimeout(async () => {
-      await run(() => seekVisit(id, target));
-      setTarget((current) => (current === target ? null : current));
-    }, seekDelayMs);
-    return () => window.clearTimeout(timer);
-  }, [target, id]);
-
-  const moveTo = (positionMs: number) =>
-    setTarget(Math.round(Math.min(durationMs, Math.max(0, positionMs))));
-
-  function toggle() {
-    void run(async () => {
-      if (playing) {
-        await pauseVisit();
-        return playbackStatus(id);
-      }
-      if (target !== null) await seekVisit(id, target);
-      return playVisit(id);
-    });
+  function cancelSeek() {
+    window.clearTimeout(pending.current?.timer);
+    pending.current = null;
   }
 
-  function skipTo(positionMs: number) {
-    void run(async () => {
-      await seekVisit(id, positionMs);
-      return playVisit(id);
-    });
+  useEffect(() => cancelSeek, [id]);
+
+  async function startSeek(seek: PendingSeek) {
+    window.clearTimeout(seek.timer);
+    seek.timer = undefined;
+    try {
+      const next = await seekVisit(id, seek.positionMs);
+      if (pending.current !== seek) return;
+      setPlayback(next);
+      if (seek.playAfter) void run(() => playVisit(id));
+    } catch (error) {
+      if (pending.current === seek) onError(error);
+    } finally {
+      if (pending.current === seek) {
+        pending.current = null;
+        setTarget(null);
+      }
+    }
+  }
+
+  function moveTo(positionMs: number, playNow = false) {
+    const playAfter = playNow || pending.current?.playAfter === true;
+    cancelSeek();
+    const seek: PendingSeek = {
+      positionMs: Math.round(Math.min(durationMs, Math.max(0, positionMs))),
+      timer: undefined,
+      playAfter,
+    };
+    pending.current = seek;
+    setTarget(seek.positionMs);
+    if (playNow) void startSeek(seek);
+    else seek.timer = window.setTimeout(() => void startSeek(seek), seekDelayMs);
+  }
+
+  function toggle() {
+    if (playing) {
+      void run(async () => {
+        await pauseVisit();
+        return playbackStatus(id);
+      });
+      return;
+    }
+    const seek = pending.current;
+    if (seek) {
+      seek.playAfter = true;
+      if (seek.timer !== undefined) void startSeek(seek);
+    } else {
+      void run(() => playVisit(id));
+    }
   }
 
   return (
@@ -116,7 +149,7 @@ export function VisitPlayer({
         )}
       </div>
       {playback.state === "unreadable" && playback.untilMs < durationMs && (
-        <button type="button" onClick={() => skipTo(playback.untilMs)}>
+        <button type="button" onClick={() => moveTo(playback.untilMs, true)}>
           {text.skipTo(clockMs(playback.untilMs))}
         </button>
       )}
