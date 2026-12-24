@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <title>Visit player seek regression</title>
+  <div id="player"></div>
+  <output>Running</output>
+  <script type="module">
+    import { mockIPC } from "@tauri-apps/api/mocks";
+    import { createElement } from "react";
+    import { createRoot } from "react-dom/client";
+    import { flushSync } from "react-dom";
+    import { VisitPlayer } from "../src/VisitPlayer";
+
+    // Open /fixtures/visit-player.html under npm run dev:web.
+    const calls = [];
+    let playback = { state: "paused", positionMs: 0 };
+    mockIPC((command, args) => {
+      if (command === "seek_visit") {
+        calls.push(args.positionMs);
+        playback = { ...playback, positionMs: args.positionMs };
+      } else if (command === "play_visit") {
+        calls.push("play");
+        playback = { ...playback, state: "playing" };
+      } else if (command !== "playback_status") {
+        throw new Error(command);
+      }
+      return playback;
+    });
+
+    const root = createRoot(document.querySelector("#player"));
+    flushSync(() => root.render(createElement(VisitPlayer, {
+      language: "en",
+      visit: { id: "synthetic", durationMs: 60000 },
+      onError: (error) => calls.push(String(error)),
+    })));
+
+    function click(label) {
+      const button = [...document.querySelectorAll("button")].find(b => b.textContent === label);
+      flushSync(() => button.click());
+    }
+
+    click("Forward 10 seconds");
+    click("Forward 10 seconds");
+    click("Play");
+    // Let any delayed seek run after playback has started.
+    await new Promise(resolve => setTimeout(resolve, 300));
+    root.unmount();
+    document.querySelector("output").textContent =
+      JSON.stringify(calls) === '[20000,"play"]' ? "Passed" : "Failed: " + JSON.stringify(calls);
+  </script>
+</html>
