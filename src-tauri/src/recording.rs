@@ -1603,7 +1603,7 @@ mod tests {
     #[test]
     #[ignore = "requires elevated DiskPart access to mount a temporary NTFS disk"]
     fn a_full_ntfs_volume_preserves_the_first_segment() {
-        use std::os::windows::fs::MetadataExt;
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
         let scratch = tempdir().unwrap();
         let mount = scratch.path().join("volume");
@@ -1638,7 +1638,12 @@ mod tests {
         if image.exists() {
             // DiskPart requires 15 seconds between scripts for shutdown.
             thread::sleep(Duration::from_secs(15).saturating_sub(setup_finished.elapsed()));
-            assert!(diskpart(format!("{select}\r\ndetach vdisk\r\n")).success());
+            let detach = diskpart(format!("{select}\r\ndetach vdisk\r\n"));
+            // DiskPart can report an already detached image. Require exclusive access either way.
+            let exclusive = fs::File::options().read(true).share_mode(0).open(&image);
+            assert!(exclusive.is_ok(), "detach: {detach}, image: {exclusive:?}");
+            drop(exclusive);
+            fs::remove_file(&image).unwrap();
         }
         result.unwrap_or_else(|error| std::panic::resume_unwind(error));
     }
