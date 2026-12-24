@@ -1392,6 +1392,32 @@ mod tests {
         assert!(!rig.is_listening());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_conflicting_segment_is_not_overwritten_on_windows() {
+        let rig = Rig::recording();
+        let samples = speech(SEGMENT_SECONDS * RATE as usize);
+        rig.hear(0, &samples);
+        wait_for_first_saved_segment(&rig);
+        let folder = &rig.visits()[0];
+        let first = folder.join("audio-000001.wav.age");
+        let second = folder.join("audio-000002.wav.age");
+        let original = fs::read(&first).unwrap();
+        fs::write(&second, &original).unwrap();
+        rig.hear(500, &samples);
+        let Status::Interrupted {
+            reason: Interruption::Storage,
+            saved: Some(saved),
+        } = rig.wait_until_ended()
+        else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert_eq!(saved.duration_ms, SEGMENT_SECONDS as u64 * 1000);
+        assert!(fs::read(first).unwrap() == original);
+        assert!(fs::read(second).unwrap() == original);
+        assert!(!folder.join("audio-000002.wav.age.partial").exists());
+    }
+
     #[test]
     fn a_failed_save_after_stopping_is_not_reported_as_finished() {
         let rig = Rig::recording();
