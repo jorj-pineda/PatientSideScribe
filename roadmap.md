@@ -102,7 +102,11 @@ visit can be saved, reopened, and deleted offline without microphone access.
       for WAV headers and raw synthetic audio.
 - [ ] Verify real power loss and actual disk exhaustion.
 - [ ] Test microphone hardware, device disconnection, and sleep and wake.
-- [ ] Repeat interrupted-write tests on Windows.
+- [ ] Verify interrupted writes on hosted Windows with synthetic audio in CI.
+      The folder sync failure is simulated. Only Unix runs the permission-based
+      tests against an actual folder sync.
+- [ ] Decide how to make renames durable on Windows. The app syncs each file
+      there, but it syncs the visit folder only on Unix.
 - [ ] On phones, keep recording through screen lock and app switching. Provide
       persistent status and a stop control where supported. Test calls and route changes.
       Show any gap and require fresh confirmation if capture stops.

@@ -125,9 +125,12 @@ unreadable, so keep the folder together if you move it.
   cannot tell whether files are missing from the end.
 - The app records the system's default microphone as mono WAV at that
   microphone's own rate. One hour at 48 kHz takes about 350 MB.
-- Nobody has tested recording or playback on Windows, Linux, or phones, or through sleep,
-  screen lock, a full disk, or a disconnected microphone on real hardware.
-
+- CI runs recording tests on macOS and Windows using synthetic audio and
+  simulated failures. Recording and playback on physical Windows, Linux, and
+  mobile devices remain untested. We also haven't tested sleep, screen lock,
+  a full disk, or a disconnected microphone on real hardware.
+- On Windows, the app syncs each file to disk but not the folder that lists it.
+  The newest files may be missing after a power loss.
 - The menu bar icon has been tested on one Mac with synthetic audio. macOS can hide
   icons when the menu bar is full, and the app cannot tell. The same control
   is built for the Windows system tray but has not run on Windows. Windows

@@ -108,9 +108,9 @@ pub fn create_folders(home: &Path, folders: &[&str]) -> Result<PathBuf, PathErro
 
 /// Fails if anything is already at `path`.
 pub fn create_folder(path: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
+    let builder = &mut DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
     builder.create(path)
 }
 
