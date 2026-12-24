@@ -117,7 +117,12 @@ visit can be saved, reopened, and deleted offline without microphone access.
       against the synthetic samples. Check the saved duration and whether
       the library correctly reports the end record. Run both tests on macOS
       with `cargo test --manifest-path src-tauri/Cargo.toml volume_preserves_the_first_segment -- --ignored --test-threads=1`.
-- [ ] Verify real power loss and repeat volume exhaustion on Windows.
+- [x] Verify recovery on a full NTFS volume. Hosted Windows CI filled a
+      temporary 64 MiB virtual disk, confirmed a storage interruption and
+      reopened every published segment with the passphrase. The test compared
+      the synthetic samples, checked for plaintext audio and verified that the
+      disk image was detached and removed.
+- [ ] Verify real power loss.
 - [ ] Test microphone hardware, device disconnection, and sleep and wake.
 - [x] Verify interrupted writes on hosted Windows with synthetic audio in CI.
       The partial write, file sync, rename, persistent disk-full and abrupt
