@@ -20,7 +20,9 @@ Phones will work independently, without a computer.
 Install Node.js 22.12 or newer, stable Rust, and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
 From the PatientSideScribe repository root, run `npm ci` and then `npm run dev`.
-Use the language control to review the sample in English and Spanish.
+The app starts in Spanish if your device language is Spanish, otherwise in
+English. Use the language control to switch. The app remembers your choice
+on this device when local storage is available.
 
 ## Record a visit
 

@@ -14,11 +14,32 @@ import { RecordingPanel } from "./RecordingPanel";
 import { type SampleCopy, SampleCopyPanel } from "./SampleCopyPanel";
 import { clock } from "./visit";
 
+const languageKey = "language";
+
+function initialLanguage(): Language {
+  try {
+    const saved = localStorage.getItem(languageKey);
+    if (saved === "en" || saved === "es") return saved;
+  } catch {
+    // The webview can deny access to storage.
+  }
+  return preferredLanguage(navigator.language);
+}
+
 export function App() {
-  const [language, setLanguage] = useState(() => preferredLanguage(navigator.language));
+  const [language, setLanguage] = useState(initialLanguage);
   const [copy, setCopy] = useState<SampleCopy>({ status: "checking" });
   const [recording, setRecording] = useState<RecordingStatus>({ phase: "idle" });
   const active = isActive(recording);
+
+  function chooseLanguage(next: Language) {
+    setLanguage(next);
+    try {
+      localStorage.setItem(languageKey, next);
+    } catch {
+      // Keep the selection for this session if storage is unavailable.
+    }
+  }
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -54,7 +75,7 @@ export function App() {
           <img src={icon} alt="" />
           <span translate="no">Patient Side Scribe</span>
         </div>
-        <LanguagePicker language={language} onChange={setLanguage} />
+        <LanguagePicker language={language} onChange={chooseLanguage} />
       </header>
       <main>
         <RecordingPanel
