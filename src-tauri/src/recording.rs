@@ -947,7 +947,7 @@ pub(crate) mod tests {
         };
         assert_eq!(rig.visits(), std::slice::from_ref(&saved.folder));
         assert_eq!((saved.duration_ms, saved.possible_gaps), (12_000, 0));
-        assert_eq!(saved.prompt_version, "recording-1");
+        assert_eq!(saved.prompt_version, "recording-2");
         assert!((before..=after).contains(&saved.confirmed_at_unix_ms));
 
         let id = saved.folder.file_name().unwrap().to_str().unwrap();
@@ -962,7 +962,7 @@ pub(crate) mod tests {
                 "visitId": id,
                 "consent": {
                     "confirmedAtUnixMs": saved.confirmed_at_unix_ms,
-                    "promptVersion": "recording-1",
+                    "promptVersion": "recording-2",
                 },
             })
         );
@@ -1001,7 +1001,7 @@ pub(crate) mod tests {
                 "AGE-SECRET-KEY",
                 "RIFF",
                 "WAVE",
-                "recording-1",
+                "recording-2",
                 id,
             ] {
                 let leaked = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());

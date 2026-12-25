@@ -443,7 +443,7 @@ mod tests {
         let rig = Rig::with_visit(home, path, FakeState::default());
         assert_eq!(rig.library.play(&id), Err(LibraryError::Locked));
         let details = to_value(rig.unlock(name).unwrap()).unwrap();
-        assert_eq!(details["promptVersion"], "recording-1");
+        assert_eq!(details["promptVersion"], "recording-2");
         assert_eq!(details["ending"]["kind"], "stopped");
         assert_eq!(details["durationMs"], 6000);
         rig.library.play(&id).unwrap();
