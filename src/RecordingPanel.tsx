@@ -8,6 +8,7 @@ import {
   type ConsentPrompt,
   type EndedStatus,
   isActive,
+  microphoneName,
   type RecordingStatus,
   type SavedVisit,
   type StartError,
@@ -105,6 +106,9 @@ function ActiveRecording({
         <p>{text.phaseNotes[phase]}</p>
         {phase !== "stopping" && recording.indicatorFailed && (
           <p className="message error">{text.indicatorFailed}</p>
+        )}
+        {phase === "recording" && recording.maySleep && (
+          <p className="message error">{text.maySleep}</p>
         )}
         {phase === "recording" && recording.quiet && (
           <p className="message error">{text.quiet}</p>
@@ -319,6 +323,7 @@ function ConsentDialog({
         <p id={noticeId} className="notice">
           {text.notice}
         </p>
+        <MicrophoneName language={language} />
 
         <h3>{text.passphraseHeading}</h3>
         <p>
@@ -365,6 +370,35 @@ function ConsentDialog({
         </div>
       </form>
     </dialog>
+  );
+}
+
+/** Keeps reading the name, because the patient may connect another microphone. */
+function MicrophoneName({ language }: { language: Language }) {
+  const text = messages[language].recording;
+  const [name, setName] = useState<string | null>();
+
+  useEffect(() => {
+    let disposed = false;
+    let timer: number | undefined;
+    async function refresh() {
+      const current = await microphoneName().catch(() => null);
+      if (disposed) return;
+      setName(current);
+      timer = window.setTimeout(refresh, 1000);
+    }
+    void refresh();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  return (
+    <div role="status">
+      {name === null && <p className="message error">{text.microphoneMissing}</p>}
+      {name && <p>{text.microphone(name)}</p>}
+    </div>
   );
 }
 

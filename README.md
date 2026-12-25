@@ -34,6 +34,9 @@ Run `npm run test:playback`. The test starts its own local server.
 1. Select **Record a visit…** and type a passphrase of at least 12 characters
    twice. Keep it to open the recording. The app does not store
    it and has no recovery method yet.
+   Check the name of the microphone that the app will use. To change it, choose
+   another sound input in your computer's settings. The app reads the name
+   without turning on the microphone.
 2. Ask everyone out loud, including your clinician. Check the box and select
    **Start recording**. To refuse, select **Do not record** or press Escape.
 3. The first time, macOS asks whether the app may use the microphone.
@@ -43,7 +46,10 @@ Run `npm run test:playback`. The test starts its own local server.
    runs, or saves. Click it to stop or cancel from another app. The labels are in
    English and Spanish, and the menu shows nothing about the visit. If the app
    cannot show the icon, it tells you to stop from its window.
-6. Select **Stop recording**. The app shows the folder with your recording.
+6. Keep the lid open. The app asks the computer to stay awake while it records.
+   The screen can still turn off and lock. Closing the lid or choosing Sleep
+   ends the recording.
+7. Select **Stop recording**. The app shows the folder with your recording.
 
 Rust opens the microphone only after it uses up your confirmation, and each
 confirmation works once. The prompt wording has not had external review.
@@ -148,6 +154,10 @@ unreadable, so keep the folder together if you move it.
 - On Windows, the app syncs each encrypted recording file and asks Windows
   to write its final name to disk before returning. The newest files may
   still be missing after a power loss.
+- On macOS and hosted Windows, a test confirms that the system lists the app's
+  request to stay awake during a synthetic recording and drops it afterward.
+  We haven't tested an hour with the screen locked. Windows laptops may still
+  sleep on battery power.
 - The menu bar icon has been tested on one Mac with synthetic audio. macOS can hide
   icons when the menu bar is full, and the app cannot tell. The same control
   is built for the Windows system tray but has not run on Windows. Windows

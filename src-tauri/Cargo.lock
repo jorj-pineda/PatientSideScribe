@@ -2814,6 +2814,7 @@ dependencies = [
  "libc",
  "objc2",
  "objc2-av-foundation",
+ "objc2-foundation",
  "rtrb",
  "same-file",
  "serde",

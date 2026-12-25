@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 /// Identifies the wording in `src/i18n.ts`. Change both together.
-const PROMPT_VERSION: &str = "recording-1";
+const PROMPT_VERSION: &str = "recording-2";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,7 +174,7 @@ mod tests {
         let after = unix_ms()?;
 
         assert!((before..=after).contains(&receipt.confirmed_at_unix_ms));
-        assert_eq!(receipt.prompt_version, "recording-1");
+        assert_eq!(receipt.prompt_version, "recording-2");
         let replay = answer(&prompt, true);
         assert_eq!(rejection(&gate, &replay), Some(ConsentError::NotPending));
         Ok(())
@@ -208,13 +208,13 @@ mod tests {
     #[test]
     fn requires_an_explicit_acknowledgment_in_the_request() {
         let parse = |json| serde_json::from_str::<Confirmation>(json);
-        assert!(parse(r#"{"attemptId":"a","promptVersion":"recording-1"}"#).is_err());
+        assert!(parse(r#"{"attemptId":"a","promptVersion":"recording-2"}"#).is_err());
         assert!(
-            parse(r#"{"attemptId":"a","promptVersion":"recording-1","acknowledged":null}"#)
+            parse(r#"{"attemptId":"a","promptVersion":"recording-2","acknowledged":null}"#)
                 .is_err()
         );
         assert!(
-            parse(r#"{"attemptId":"a","promptVersion":"recording-1","acknowledged":true}"#).is_ok()
+            parse(r#"{"attemptId":"a","promptVersion":"recording-2","acknowledged":true}"#).is_ok()
         );
     }
 

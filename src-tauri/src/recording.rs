@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     consent::{AttemptId, Confirmation, ConsentError, ConsentGate, ConsentPrompt, ConsentReceipt},
+    keep_awake::KeepAwake,
     private_files::is_long_enough,
     visit_folder::{Summary, VisitFolder, SEGMENT_SECONDS},
 };
@@ -97,6 +98,8 @@ pub struct Progress {
     /// No sound for a few seconds, as with a muted microphone.
     quiet: bool,
     possible_gaps: u32,
+    /// The computer may go to sleep on its own, which ends the recording.
+    may_sleep: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -555,6 +558,7 @@ fn capture(
 ) -> Capture {
     let sample_rate = input.sample_rate;
     let segment_samples = SEGMENT_SECONDS * sample_rate as usize;
+    let awake = KeepAwake::request();
     {
         let mut session = shared.session();
         session.stream = Some(input.stream);
@@ -601,6 +605,7 @@ fn capture(
             level: meter.level,
             quiet: meter.quiet_samples > QUIET_SECONDS * u64::from(sample_rate),
             possible_gaps: signals.possible_gaps.load(Ordering::Relaxed),
+            may_sleep: awake.is_none(),
         };
         if let Status::Recording(shown) | Status::Stopping(shown) = &mut shared.session().status {
             *shown = progress;
@@ -942,7 +947,7 @@ pub(crate) mod tests {
         };
         assert_eq!(rig.visits(), std::slice::from_ref(&saved.folder));
         assert_eq!((saved.duration_ms, saved.possible_gaps), (12_000, 0));
-        assert_eq!(saved.prompt_version, "recording-1");
+        assert_eq!(saved.prompt_version, "recording-2");
         assert!((before..=after).contains(&saved.confirmed_at_unix_ms));
 
         let id = saved.folder.file_name().unwrap().to_str().unwrap();
@@ -957,7 +962,7 @@ pub(crate) mod tests {
                 "visitId": id,
                 "consent": {
                     "confirmedAtUnixMs": saved.confirmed_at_unix_ms,
-                    "promptVersion": "recording-1",
+                    "promptVersion": "recording-2",
                 },
             })
         );
@@ -996,7 +1001,7 @@ pub(crate) mod tests {
                 "AGE-SECRET-KEY",
                 "RIFF",
                 "WAVE",
-                "recording-1",
+                "recording-2",
                 id,
             ] {
                 let leaked = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
@@ -1992,6 +1997,74 @@ pub(crate) mod tests {
         let ciphertext = fs::read(folder.join("audio-000003.wav.age.partial")).unwrap();
         let wav = age::decrypt(&open_key(folder), &ciphertext).ok()?;
         Some(samples_in(&wav))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn keeps_computer_awake() -> bool {
+        let owner = format!("pid {}(", process::id());
+        system_report("pmset", &["-g", "assertions"])
+            .lines()
+            .any(|line| line.contains(&owner) && line.contains("PreventUserIdleSystemSleep"))
+    }
+
+    #[cfg(windows)]
+    fn keeps_computer_awake() -> bool {
+        let program = env::current_exe().unwrap();
+        let name = program.file_name().unwrap().to_str().unwrap();
+        system_report("powercfg", &["/requests"]).contains(name)
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn system_report(command: &str, args: &[&str]) -> String {
+        let output = Command::new(command).args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    #[ignore = "asks the system about this whole process, so run it alone, and as an administrator on Windows"]
+    fn the_computer_stays_awake_only_while_recording() {
+        let waiting = Rig::with(FakeState {
+            prompt_unanswered: true.into(),
+            ..FakeState::default()
+        });
+        waiting.start(&waiting.answer(true)).unwrap();
+        assert!(!keeps_computer_awake());
+        waiting.recorder.stop();
+        waiting.wait_until_ended();
+
+        type End = fn(&Rig);
+        let endings: [(&str, End); 5] = [
+            ("stopped", |rig| rig.recorder.stop()),
+            ("disconnected", |rig| {
+                microphone::report(&rig.signals(), ErrorKind::DeviceNotAvailable);
+            }),
+            ("slept", |rig| rig.hear(60_000, &speech(RATE as usize))),
+            ("closed", |rig| rig.recorder.shut_down()),
+            ("storage failed", |rig| {
+                rig.hear(500, &speech(SEGMENT_SECONDS * RATE as usize));
+            }),
+        ];
+        for (name, end) in endings {
+            let full_disk = Fault::new(1, Stage::PartialWrite, Effect::DiskStaysFull);
+            let rig = Rig::recording_with(FakeState {
+                fault_on_recording_thread: (name == "storage failed").then_some(full_disk),
+                ..FakeState::default()
+            });
+            rig.hear(0, &speech(RATE as usize / 2));
+            let status = rig.wait_for(
+                |status| matches!(status, Status::Recording(progress) if progress.elapsed_ms == 500),
+            );
+            assert!(
+                matches!(status, Status::Recording(progress) if !progress.may_sleep),
+                "{status:?}"
+            );
+            assert!(keeps_computer_awake(), "{name}");
+            end(&rig);
+            rig.wait_until_ended();
+            assert!(!keeps_computer_awake(), "{name}");
+        }
     }
 
     #[test]

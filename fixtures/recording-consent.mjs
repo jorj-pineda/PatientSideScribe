@@ -5,12 +5,17 @@ const cases = [
     language: "English",
     open: "Record a visit…",
     title: "Before you record",
+    microphone: "The recording will use this microphone: ",
+    microphoneMissing: "The app could not find a microphone.",
     ask: "Ask each person out loud",
     acknowledge: "I asked everyone, and each person said yes.",
     decline: "Do not record",
     declined: "You chose not to record. Nothing was recorded or saved.",
     start: "Start recording",
     starting: "Starting…",
+    recording: "Recording",
+    lid: "So does closing the lid or choosing Sleep.",
+    maySleep: "The app could not keep the computer awake.",
     passphrase: "New passphrase",
     repeat: "Repeat the passphrase",
   },
@@ -18,31 +23,42 @@ const cases = [
     language: "Español",
     open: "Grabar una consulta…",
     title: "Antes de grabar",
-    ask: "Pregunte en voz alta a cada persona",
-    acknowledge: "Pregunté a todos y cada persona dijo que sí.",
+    microphone: "La grabación usará este micrófono: ",
+    microphoneMissing: "La aplicación no encontró ningún micrófono.",
+    ask: "Pregúntele en voz alta a cada persona",
+    acknowledge: "Les pregunté a todos y cada persona dijo que sí.",
     decline: "No grabar",
     declined: "Eligió no grabar. No se grabó ni se guardó nada.",
     start: "Iniciar grabación",
     starting: "Iniciando…",
-    passphrase: "Nueva frase de contraseña",
-    repeat: "Repita la frase de contraseña",
+    recording: "Grabando",
+    lid: "También termina si cierra la tapa",
+    maySleep: "La aplicación no pudo mantener activa la computadora.",
+    passphrase: "Nueva contraseña",
+    repeat: "Repita la contraseña",
   },
 ];
 
 export async function checkRecordingConsent(page) {
   await page.addInitScript(() => {
+    window.microphone = "Synthetic Microphone";
     let attempt = 0;
     let phase = "idle";
     window.calls = [];
+    window.maySleep = false;
+    window.beginCapture = () => (phase = "recording");
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
-        if (command === "recording_status") return { phase };
+        if (command === "recording_status") {
+          return { phase, elapsedMs: 0, level: 0, quiet: false, possibleGaps: 0, maySleep: window.maySleep };
+        }
         if (command === "list_visits") return { visits: [], skipped: 0 };
         if (command === "has_sample_copy") return false;
         if (command === "begin_recording_consent") {
           window.calls.push(command);
-          return { attemptId: String(++attempt), promptVersion: "recording-1" };
+          return { attemptId: String(++attempt), promptVersion: "recording-2" };
         }
+        if (command === "microphone_name") return window.microphone;
         window.calls.push([command, args]);
         if (command === "start_recording") phase = "starting";
       },
@@ -82,6 +98,12 @@ export async function checkRecordingConsent(page) {
     }
 
     await openAndConfirm();
+    await dialog.getByText(`${labels.microphone}Synthetic Microphone`).waitFor();
+    await page.evaluate(() => (window.microphone = "Synthetic Headset"));
+    await dialog.getByText(`${labels.microphone}Synthetic Headset`).waitFor();
+    await page.evaluate(() => (window.microphone = null));
+    await dialog.getByText(labels.microphoneMissing).waitFor();
+    assert.equal(await consent.isChecked(), true);
     await page.keyboard.press("Escape");
     await expectRefusal("1");
 
@@ -93,10 +115,17 @@ export async function checkRecordingConsent(page) {
     await start.click();
     await page.getByRole("heading", { name: labels.starting }).waitFor();
     expected.push(["start_recording", {
-      confirmation: { attemptId: "3", promptVersion: "recording-1", acknowledged: true },
+      confirmation: { attemptId: "3", promptVersion: "recording-2", acknowledged: true },
       passphrase,
     }]);
     assert.deepEqual(await page.evaluate(() => window.calls), expected);
+
+    await page.evaluate(() => window.beginCapture());
+    await page.getByRole("heading", { name: labels.recording, exact: true }).waitFor();
+    await page.getByText(labels.lid).waitFor();
+    assert.equal(await page.getByText(labels.maySleep).count(), 0);
+    await page.evaluate(() => (window.maySleep = true));
+    await page.getByText(labels.maySleep).waitFor();
     console.log(`Recording consent passed (${labels.language})`);
   }
 }

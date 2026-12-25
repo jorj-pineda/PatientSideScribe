@@ -8,6 +8,9 @@ export type Language = (typeof languages)[number];
 
 export type Localized = Record<Language, string>;
 
+/** Spanish is written for Mexico. This also sets the date and time format. */
+export const locales: Localized = { en: "en", es: "es-MX" };
+
 export const languageNames: Localized = { en: "English", es: "Español" };
 
 export type CopyTask = "saving" | "opening" | "deleting";
@@ -42,7 +45,7 @@ type CopyMessages = {
  * Identifies the prompt wording in both languages. Change it here and in
  * `src-tauri/src/consent.rs` whenever that wording changes.
  */
-export const consentPromptVersion = "recording-1";
+export const consentPromptVersion = "recording-2";
 
 type RecordingMessages = {
   heading: string;
@@ -51,6 +54,8 @@ type RecordingMessages = {
   openAnother: string;
   title: string;
   notice: string;
+  microphone: (name: string) => string;
+  microphoneMissing: string;
   passphraseHeading: string;
   lossWarning: string;
   askHeading: string;
@@ -69,6 +74,7 @@ type RecordingMessages = {
   stop: string;
   stopFailed: string;
   indicatorFailed: string;
+  maySleep: string;
   level: string;
   quiet: string;
   possibleGaps: string;
@@ -165,12 +171,15 @@ export const messages: Record<Language, Messages> = {
     recording: {
       heading: "Record a visit",
       about:
-        "The app asks for everyone’s permission before every recording. The recording stays on this computer in an encrypted folder.",
+        "Ask everyone’s permission before you record. Recordings stay encrypted on this computer. Closing the lid or choosing Sleep ends the recording.",
       open: "Record a visit…",
       openAnother: "Record another visit…",
       title: "Before you record",
       notice:
         "The microphone is off. It turns on after you select “Start recording” and stays on until you stop.",
+      microphone: (name) => `The recording will use this microphone: ${name}`,
+      microphoneMissing:
+        "The app could not find a microphone. Connect one and select it as the sound input.",
       passphraseHeading: "1. Choose a passphrase",
       lossWarning:
         "You need this passphrase to open the recording. The app does not store it and cannot reset it.",
@@ -198,7 +207,7 @@ export const messages: Record<Language, Messages> = {
         starting:
           "The microphone may turn on now. Your computer may ask for permission.",
         recording:
-          "The microphone is on. Closing or reloading this window ends the recording.",
+          "The microphone is on. Closing or reloading this window ends the recording. So does closing the lid or choosing Sleep.",
         stopping: "The microphone is off. The app is saving the last few seconds.",
       },
       cancelStart: "Cancel",
@@ -207,6 +216,8 @@ export const messages: Record<Language, Messages> = {
         "The app could not confirm that the recording stopped. Quit the app to turn off the microphone.",
       indicatorFailed:
         "The app could not show its icon in the menu bar or system tray. Return to this window to stop recording.",
+      maySleep:
+        "The app could not keep the computer awake. If the computer goes to sleep, the recording ends. Use the computer now and then to keep it awake.",
       level: "Microphone level",
       quiet: "No sound for a few seconds. Check that the microphone is not muted or covered.",
       possibleGaps: "The computer was briefly too busy. A moment of audio may be missing.",
@@ -241,10 +252,10 @@ export const messages: Record<Language, Messages> = {
     library: {
       heading: "Your recordings",
       about:
-        "Each recording needs the passphrase you chose for it. Only one can be unlocked at a time. It locks by itself after 5 minutes unless you play it or use its playback controls.",
+        "Each recording has its own passphrase. If you don’t play it or use the playback controls for 5 minutes, it locks automatically.",
       estimates:
         "While a recording is locked, its date and length are estimates from file dates and names. They can be wrong.",
-      empty: "There are no recordings in the visits folder.",
+      empty: "No recordings yet.",
       refresh: "Refresh list",
       skipped: (count) =>
         count === 1
@@ -384,28 +395,31 @@ export const messages: Record<Language, Messages> = {
     recording: {
       heading: "Grabar una consulta",
       about:
-        "La aplicación pide el permiso de todos antes de cada grabación. La grabación se queda en esta computadora, en una carpeta cifrada.",
+        "La aplicación pide permiso a todos antes de cada grabación. La grabación se queda en la computadora, en una carpeta cifrada. Si cierra la tapa o pone la computadora en reposo, la grabación termina.",
       open: "Grabar una consulta…",
       openAnother: "Grabar otra consulta…",
       title: "Antes de grabar",
       notice:
-        "El micrófono está apagado. Se enciende cuando usted elige «Iniciar grabación» y sigue encendido hasta que la detenga.",
-      passphraseHeading: "1. Elija una frase de contraseña",
+        "El micrófono está apagado. Se enciende cuando usted elige “Iniciar grabación” y sigue encendido hasta que la detenga.",
+      microphone: (name) => `La grabación usará este micrófono: ${name}`,
+      microphoneMissing:
+        "La aplicación no encontró ningún micrófono. Conecte uno y elíjalo como entrada de sonido.",
+      passphraseHeading: "1. Elija una contraseña",
       lossWarning:
-        "Necesita esta frase de contraseña para abrir la grabación. La aplicación no la guarda ni puede restablecerla.",
-      askHeading: "2. Pregunte a todos",
-      ask: "Pregunte en voz alta a cada persona, incluido su profesional de salud. Incluya a quienes participen por teléfono o por video.",
+        "Necesita esta contraseña para abrir la grabación. La aplicación no la guarda ni puede restablecerla.",
+      askHeading: "2. Pregúnteles a todos",
+      ask: "Pregúntele en voz alta a cada persona, incluido su profesional de salud. Incluya a quienes participen por teléfono o videollamada.",
       suggestion: "Puede decir:",
       script:
-        "«Me gustaría grabar esta consulta para recordarla mejor. ¿Están todos de acuerdo?»",
-      refusal: "Si alguien dice que no, o si tiene dudas, elija «No grabar».",
-      acknowledgment: "Pregunté a todos y cada persona dijo que sí.",
+        "“Me gustaría grabar esta consulta para recordarla mejor. ¿Todos están de acuerdo?”",
+      refusal: "Si alguien dice que no, o si tiene dudas, elija “No grabar”.",
+      acknowledgment: "Les pregunté a todos y cada persona dijo que sí.",
       decline: "No grabar",
       start: "Iniciar grabación",
       declined: "Eligió no grabar. No se grabó ni se guardó nada.",
       startErrors: {
         alreadyRecording: "Ya hay una grabación en curso.",
-        passphraseTooShort: "Use al menos 12 caracteres en la frase de contraseña.",
+        passphraseTooShort: "Use al menos 12 caracteres en la contraseña.",
         notPending:
           "Esa solicitud ya no está activa, así que no se inició ninguna grabación. Abra la solicitud de nuevo.",
         notAcknowledged:
@@ -418,7 +432,7 @@ export const messages: Record<Language, Messages> = {
         starting:
           "El micrófono puede activarse ahora. Es posible que su computadora le pida permiso.",
         recording:
-          "El micrófono está encendido. Si cierra o recarga esta ventana, la grabación termina.",
+          "El micrófono está encendido. Si cierra o recarga esta ventana, la grabación termina. También termina si cierra la tapa o pone la computadora en reposo.",
         stopping:
           "El micrófono está apagado. La aplicación está guardando los últimos segundos.",
       },
@@ -427,18 +441,20 @@ export const messages: Record<Language, Messages> = {
       stopFailed:
         "La aplicación no pudo confirmar que la grabación se detuvo. Cierre la aplicación para apagar el micrófono.",
       indicatorFailed:
-        "La aplicación no pudo mostrar su icono en la barra de menús ni en la bandeja del sistema. Vuelva a esta ventana para detener la grabación.",
+        "La aplicación no pudo mostrar su ícono en la barra de menús ni en la bandeja del sistema. Vuelva a esta ventana para detener la grabación.",
+      maySleep:
+        "La aplicación no pudo mantener activa la computadora. Si la computadora entra en reposo, la grabación termina. Use la computadora de vez en cuando para mantenerla activa.",
       level: "Nivel del micrófono",
       quiet:
         "No se oye nada desde hace unos segundos. Revise que el micrófono no esté silenciado ni tapado.",
       possibleGaps:
-        "La computadora estuvo demasiado ocupada por un momento. Puede faltar un instante de audio.",
+        "La computadora estuvo muy ocupada por un momento. Puede faltar un instante de audio.",
       finishedTitle: "Grabación guardada",
       interruptedTitle: "La grabación se interrumpió",
       nothingRecordedTitle: "No se grabó nada",
       interruptions: {
         permissionDenied:
-          "La aplicación no tiene permiso para usar el micrófono. Puede permitirlo en los ajustes de privacidad de su computadora.",
+          "La aplicación no tiene permiso para usar el micrófono. Puede permitirlo en la configuración de privacidad de su computadora.",
         noMicrophone:
           "La aplicación no pudo usar un micrófono. Revise que haya uno conectado y elegido como entrada de sonido.",
         deviceLost: "El micrófono se desconectó o cambió su configuración.",
@@ -454,21 +470,21 @@ export const messages: Record<Language, Messages> = {
           "Algo salió mal. El audio guardado antes puede seguir en la carpeta de consultas.",
       },
       askAgain:
-        "La grabación no se reanuda sola. Para grabar otra vez, primero pregunte de nuevo a todos.",
+        "La grabación no se reanuda sola. Para grabar otra vez, primero vuelva a preguntarles a todos.",
       saved: (length) =>
-        `Se guardaron ${length} de audio, cifrados con su frase de contraseña.`,
+        `Se guardaron ${length} de audio, cifrados con su contraseña.`,
       consentRecord: (time, promptVersion) =>
         `Confirmó el permiso de todos el ${time}. Versión de la solicitud: ${promptVersion}.`,
       folder: "Carpeta:",
-      inLibrary: "Puede reproducirla o eliminarla más abajo, en «Sus grabaciones».",
+      inLibrary: "Puede reproducirla o eliminarla más abajo, en “Sus grabaciones”.",
     },
     library: {
       heading: "Sus grabaciones",
       about:
-        "Cada grabación necesita la frase de contraseña que usted eligió para ella. Solo una puede estar desbloqueada a la vez. Se bloquea sola a los 5 minutos si no la reproduce ni usa los controles de reproducción.",
+        "Cada grabación tiene su propia contraseña. Si no la reproduce ni usa los controles de reproducción, se bloquea sola a los 5 minutos.",
       estimates:
         "Mientras una grabación está bloqueada, su fecha y duración son estimaciones según las fechas y los nombres de los archivos. Pueden ser incorrectas.",
-      empty: "No hay grabaciones en la carpeta de consultas.",
+      empty: "No hay grabaciones.",
       refresh: "Actualizar la lista",
       skipped: (count) =>
         count === 1
@@ -481,10 +497,10 @@ export const messages: Record<Language, Messages> = {
       noEndFile:
         "Falta el archivo que marca el final. Es posible que la grabación esté incompleta.",
       choose: "Desbloquear…",
-      passphrase: "Frase de contraseña de esta grabación",
+      passphrase: "Contraseña de esta grabación",
       unlock: "Desbloquear",
       cancel: "Cancelar",
-      unlocking: "Comprobando la frase de contraseña…",
+      unlocking: "Verificando la contraseña…",
       endings: {
         stopped: "Usted detuvo esta grabación.",
         interrupted: "Esta grabación se interrumpió.",
@@ -510,7 +526,7 @@ export const messages: Record<Language, Messages> = {
       invalidTime: (length) => `Ingrese un tiempo entre 0:00 y ${length} en formato m:ss o h:mm:ss.`,
       positionOf: (position, length) => `${position} de ${length}`,
       outputLost:
-        "La reproducción se detuvo porque la salida de sonido cambió o no está disponible. Revísela y elija «Reproducir».",
+        "La reproducción se detuvo porque la salida de sonido cambió o no está disponible. Revísela y elija “Reproducir”.",
       unreadablePart: (from, until) =>
         `La reproducción se detuvo. El audio de ${from} a ${until} falta o está dañado.`,
       skipTo: (time) => `Saltar a ${time} y reproducir`,
@@ -518,17 +534,17 @@ export const messages: Record<Language, Messages> = {
       delete: "Eliminar la grabación…",
       deleteTitle: "¿Eliminar esta grabación?",
       deleteWarning: (time, length) =>
-        `Se eliminará la grabación del ${time} (${length}). No se puede deshacer. Las copias de seguridad y las copias hechas por otros programas no se eliminan.`,
+        `Se eliminará la grabación del ${time} (${length}). No se puede deshacer. Los respaldos y las copias hechas por otros programas no se eliminan.`,
       keep: "Conservar la grabación",
       confirmDelete: "Eliminar la grabación",
       deleting: "Eliminando la grabación…",
       errors: {
         recording: "Las grabaciones permanecen bloqueadas mientras la aplicación graba.",
-        busy: "La aplicación todavía está comprobando otra frase de contraseña. Inténtelo de nuevo en un momento.",
+        busy: "La aplicación todavía está verificando otra contraseña. Intente de nuevo en un momento.",
         locked:
-          "La grabación se bloqueó. Escriba su frase de contraseña para desbloquearla de nuevo.",
+          "La grabación se bloqueó. Escriba su contraseña para desbloquearla de nuevo.",
         cannotUnlock:
-          "La grabación no se desbloqueó. Revise la frase de contraseña e inténtelo de nuevo. Si la frase es correcta, es posible que el archivo de la clave esté dañado.",
+          "La grabación no se desbloqueó. Revise la contraseña e intente de nuevo. Si la contraseña es correcta, es posible que el archivo de la clave esté dañado.",
         unreadable:
           "La grabación está dañada, está incompleta o es de otra versión de la aplicación. No se modificó nada. El archivo README explica cómo quitar su carpeta.",
         notFound:
@@ -536,13 +552,13 @@ export const messages: Record<Language, Messages> = {
         inUse:
           "Otra ventana de esta aplicación está grabando o mostrando esta consulta. Ciérrela primero.",
         unsafeLocation:
-          "La aplicación encontró un enlace o un elemento inesperado en el lugar de la grabación y no modificó nada. Revise la carpeta «Patient Side Scribe» de su carpeta de inicio.",
+          "La aplicación encontró un enlace o un elemento inesperado en el lugar de la grabación y no modificó nada. Revise la carpeta “Patient Side Scribe” de su carpeta de inicio.",
         unexpectedItems:
-          "No se eliminó nada. La carpeta de la grabación contiene elementos que la aplicación no creó. Muévalos a otro lugar e inténtelo de nuevo.",
+          "No se eliminó nada. La carpeta de la grabación contiene elementos que la aplicación no creó. Muévalos a otro lugar e intente de nuevo.",
         partlyDeleted:
-          "La aplicación no pudo eliminar todo. Revise los permisos de la carpeta, desbloquee la grabación e inténtelo de nuevo.",
+          "La aplicación no pudo eliminar todo. Revise los permisos de la carpeta, desbloquee la grabación e intente de nuevo.",
         storage:
-          "La aplicación no pudo leer la carpeta de consultas. Revise los permisos de la carpeta e inténtelo de nuevo.",
+          "La aplicación no pudo leer la carpeta de consultas. Revise los permisos de la carpeta e intente de nuevo.",
       },
       successes: {
         locked: "Grabación bloqueada.",
@@ -552,42 +568,42 @@ export const messages: Record<Language, Messages> = {
     copy: {
       heading: "Copia cifrada",
       about:
-        "Puede guardar una copia cifrada de este ejemplo en la carpeta «Patient Side Scribe» de su carpeta de inicio. La aplicación no la sube a internet. Un programa de copias de seguridad podría copiar esa carpeta.",
+        "Puede guardar una copia cifrada de este ejemplo en la carpeta “Patient Side Scribe” de su carpeta de inicio. La aplicación no la sube a internet. Un programa de respaldo podría copiar esa carpeta.",
       lossWarning:
-        "Necesita esta frase de contraseña para volver a abrir la copia. La aplicación no la guarda ni puede restablecerla.",
-      newPassphrase: "Nueva frase de contraseña",
+        "Necesita esta contraseña para volver a abrir la copia. La aplicación no la guarda ni puede restablecerla.",
+      newPassphrase: "Nueva contraseña",
       passphraseHint:
         "Use al menos 12 caracteres. Varias palabras sin relación entre sí funcionan bien.",
-      repeatPassphrase: "Repita la frase de contraseña",
-      passphrase: "Frase de contraseña",
+      repeatPassphrase: "Repita la contraseña",
+      passphrase: "Contraseña",
       save: "Guardar copia cifrada",
       reopen: "Volver a abrir la copia",
       close: "Cerrar la copia",
       delete: "Eliminar la copia…",
       deleteTitle: "¿Eliminar la copia cifrada?",
       deleteWarning:
-        "No se puede deshacer. El ejemplo que viene con la aplicación se conserva. Las copias de seguridad hechas por otros programas no se eliminan.",
+        "No se puede deshacer. El ejemplo que viene con la aplicación se conserva. Los respaldos hechos por otros programas no se eliminan.",
       keep: "Conservar la copia",
       confirmDelete: "Eliminar la copia",
-      checkAgain: "Comprobar de nuevo",
+      checkAgain: "Verificar de nuevo",
       tasks: {
         saving: "Cifrando y guardando…",
         opening: "Abriendo la copia…",
         deleting: "Eliminando la copia…",
       },
       errors: {
-        mismatch: "Las frases de contraseña no coinciden. Escriba ambas de nuevo.",
+        mismatch: "Las contraseñas no coinciden. Escriba ambas de nuevo.",
         passphraseTooShort:
-          "Use al menos 12 caracteres. Escriba ambas frases de contraseña de nuevo.",
+          "Use al menos 12 caracteres. Escriba ambas contraseñas de nuevo.",
         alreadySaved: "Ya existe una copia. No se modificó.",
         notSaved: "No hay ninguna copia guardada.",
         cannotUnlock:
-          "La copia no se abrió. Revise la frase de contraseña e inténtelo de nuevo. Si la frase es correcta, es posible que el archivo esté dañado.",
+          "La copia no se abrió. Revise la contraseña e intente de nuevo. Si la contraseña es correcta, es posible que el archivo esté dañado.",
         unreadable: "La copia está dañada o se creó con otra versión de la aplicación.",
         unsafeLocation:
-          "La aplicación encontró un enlace o un elemento inesperado en el lugar de la copia y no modificó nada. Revise la carpeta «Patient Side Scribe» de su carpeta de inicio.",
+          "La aplicación encontró un enlace o un elemento inesperado en el lugar de la copia y no modificó nada. Revise la carpeta “Patient Side Scribe” de su carpeta de inicio.",
         storage:
-          "La aplicación no pudo leer o escribir la copia. Revise el espacio libre y los permisos de la carpeta e inténtelo de nuevo.",
+          "La aplicación no pudo leer o escribir la copia. Revise el espacio libre y los permisos de la carpeta e intente de nuevo.",
       },
       successes: {
         saved: "Copia cifrada guardada.",
@@ -609,5 +625,5 @@ export function formatTime(
   language: Language,
   timeStyle: "short" | "medium" = "medium",
 ) {
-  return new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle }).format(unixMs);
+  return new Intl.DateTimeFormat(locales[language], { dateStyle: "long", timeStyle }).format(unixMs);
 }
