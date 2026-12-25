@@ -29,6 +29,26 @@ To check playback, install the headless Chromium browser with
 `npx playwright install chromium --only-shell` after `npm ci`.
 Run `npm run test:playback`. The test starts its own local server.
 
+## Install a test build
+
+Every CI run builds release installers for Macs with Apple silicon and for
+64-bit Windows. Use them for testing with made-up visits only. They are not
+signed by a known developer, so both systems warn you.
+
+1. Sign in to GitHub and open a finished run on the
+   [CI page](https://github.com/jorj-pineda/PatientSideScribe/actions/workflows/ci.yml).
+2. Under **Artifacts**, download the `.dmg` file for a Mac or the `.exe` file for
+   Windows. GitHub deletes these files after 90 days.
+
+On a Mac, open the `.dmg` file and drag the app to **Applications**. Open the app
+and close the warning. Then open **System Settings > Privacy & Security**, select
+**Open Anyway**, and confirm. macOS may ask for microphone permission again
+after you install a newer test build.
+
+On Windows, open the `.exe` file. If SmartScreen appears, select **More info** and
+then **Run anyway**. The app installs for the current user only. Setup downloads
+Microsoft's WebView2 component if the computer does not have it.
+
 ## Record a visit
 
 1. Select **Record a visit…** and type a passphrase of at least 12 characters
