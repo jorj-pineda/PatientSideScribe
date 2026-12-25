@@ -63,6 +63,7 @@ fn main() -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             begin_recording_consent,
             cancel_recording_consent,
+            microphone_name,
             start_recording,
             stop_recording,
             recording_status,
@@ -109,6 +110,12 @@ fn begin_recording_consent(
 #[tauri::command]
 fn cancel_recording_consent(recorder: State<'_, Recorder>, attempt_id: AttemptId) {
     recorder.cancel_consent(&attempt_id);
+}
+
+// Off the main thread because the audio system can be slow to answer.
+#[tauri::command(async)]
+fn microphone_name() -> Option<String> {
+    microphone::default_name()
 }
 
 #[tauri::command]
