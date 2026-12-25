@@ -51,8 +51,9 @@ identity checks depend on outside organizations.
 
 ### Step 1. Record a real visit without losing it
 
-- [ ] Build macOS and Windows installers in CI. They can be unsigned at first.
-      Run the hardware checks below with an installed build.
+- [x] Build macOS and Windows installers in CI. They can be unsigned at first.
+      Run the hardware checks below with an installed build. CI installs and
+      opens each one on a hosted runner. The macOS build is for Apple silicon.
 - [ ] Record with a real microphone on macOS and Windows. Check the permission
       prompt, a refusal, app switching, a disconnected device, and Stop from
       the menu bar and the Windows system tray.

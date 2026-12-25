@@ -40,3 +40,40 @@ jobs:
       - name: Verify recording recovery on a full NTFS volume
         if: runner.os == 'Windows'
         run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe recording::tests::a_full_ntfs_volume_preserves_the_first_segment -- --exact --ignored --nocapture
+
+  installers:
+    name: installer (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            bundle: dmg
+          - name: Windows
+            os: windows-latest
+            bundle: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: npm ci
+      - run: npm run tauri build -- --bundles ${{ matrix.bundle }}
+      - name: Install and open the macOS app
+        if: runner.os == 'macOS'
+        run: bash .github/scripts/check-installer.sh src-tauri/target/release/bundle/dmg/*.dmg
+      - name: Install, open, and uninstall the Windows app
+        if: runner.os == 'Windows'
+        run: ./.github/scripts/check-installer.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
+      - uses: actions/upload-artifact@v7
+        with:
+          path: src-tauri/target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.bundle == 'dmg' && 'dmg' || 'exe' }}
+          archive: false
+          if-no-files-found: error
