@@ -24,6 +24,10 @@ The app starts in Spanish if your device language is Spanish, otherwise in
 English. Use the language control to switch. The app remembers your choice
 on this device when local storage is available.
 
+To check playback, install the headless Chromium browser with
+`npx playwright install chromium --only-shell` after `npm ci`.
+Run `npm run test:playback`. The test starts its own local server.
+
 ## Record a visit
 
 1. Select **Record a visit…** and type a passphrase of at least 12 characters
