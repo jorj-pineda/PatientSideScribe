@@ -16,6 +16,13 @@ const OPEN_LIMIT: Duration = Duration::from_secs(5);
 
 pub struct SystemMicrophone;
 
+/// The microphone that `open` would use now. This only reads device properties.
+/// It never opens a stream, so it needs no consent and no permission.
+pub fn default_name() -> Option<String> {
+    let device = cpal::default_host().default_input_device()?;
+    Some(device.description().ok()?.name().to_owned())
+}
+
 impl Microphone for SystemMicrophone {
     fn open(&self, _consent: &ConsentReceipt, sink: Sink) -> Result<OpenInput, Interruption> {
         #[cfg(target_os = "macos")]
