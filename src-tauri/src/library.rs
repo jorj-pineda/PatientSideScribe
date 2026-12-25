@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn plays_locks_and_deletes_a_recording_after_restart() {
-        use crate::recording::tests::{record_visit, RATE as INPUT_RATE};
+        use crate::recording::tests::{record_visit, wait_for_recording_child, RATE as INPUT_RATE};
         use crate::saved_visits::list;
         use serde_json::{json, to_value};
         use std::{env, process::Command};
@@ -421,15 +421,16 @@ mod tests {
         }
 
         let home = tempdir().unwrap();
-        let exit = Command::new(env::current_exe().unwrap())
+        let child = Command::new(env::current_exe().unwrap())
             .args([
                 "--exact",
                 "library::tests::plays_locks_and_deletes_a_recording_after_restart",
             ])
             .env(CHILD_HOME, home.path())
-            .status()
+            .spawn()
             .unwrap();
-        assert!(exit.success());
+        let exit = wait_for_recording_child(child);
+        assert!(exit.success(), "{exit}");
 
         let listing = to_value(list(home.path()).unwrap()).unwrap();
         assert_eq!(listing["visits"].as_array().unwrap().len(), 1);

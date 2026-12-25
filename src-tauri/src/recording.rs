@@ -1938,24 +1938,11 @@ pub(crate) mod tests {
         path
     }
 
-    fn run_crash_child(test: &str, crash: CrashAt) -> TempDir {
-        if let Some(dir) = env::var_os(CRASH_CHILD_DIR) {
-            record_then_die(test, Path::new(&dir), crash);
-        }
-
-        let dir = tempdir().unwrap();
-        let mut child = Command::new(env::current_exe().unwrap())
-            .args(crash_child_args(test))
-            .current_dir(dir.path())
-            .env(CRASH_CHILD_DIR, dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
+    pub(crate) fn wait_for_recording_child(mut child: process::Child) -> process::ExitStatus {
         let start = Instant::now();
-        let exit = loop {
+        loop {
             if let Some(exit) = child.try_wait().unwrap() {
-                break exit;
+                return exit;
             }
             if start.elapsed() > Duration::from_secs(90) {
                 child.kill().unwrap();
@@ -1963,7 +1950,24 @@ pub(crate) mod tests {
                 panic!("the recording process did not exit");
             }
             thread::sleep(TICK);
-        };
+        }
+    }
+
+    fn run_crash_child(test: &str, crash: CrashAt) -> TempDir {
+        if let Some(dir) = env::var_os(CRASH_CHILD_DIR) {
+            record_then_die(test, Path::new(&dir), crash);
+        }
+
+        let dir = tempdir().unwrap();
+        let child = Command::new(env::current_exe().unwrap())
+            .args(crash_child_args(test))
+            .current_dir(dir.path())
+            .env(CRASH_CHILD_DIR, dir.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let exit = wait_for_recording_child(child);
         assert_eq!(exit.code(), Some(CRASH_EXIT_CODE), "{exit}");
 
         dir
