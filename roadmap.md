@@ -85,9 +85,9 @@ visit can be saved, reopened, and deleted offline without microphone access.
       the parent lists and unlocks the visit, checks every sample through a fake
       speaker, advances the clock five minutes, and verifies that playback and
       deletion require another unlock. It then unlocks and deletes the visit.
-- [ ] Confirm the same test passes in Windows CI.
+- [x] Confirm both the recording and playback processes passed in Windows CI.
 - [ ] Check the automatic lock through real sleep and wake.
-- [ ] Repeat listing, playback, automatic lock, and deletion on Windows and phones.
+- [ ] Repeat listing, playback, automatic lock, and deletion in the app on Windows and phones.
 - [x] Show recording status and a stop control in the macOS menu bar. Tested with
       a synthetic source while another app was in front.
 - [ ] Check the same control in the Windows system tray. The code compiles for
