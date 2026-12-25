@@ -5,6 +5,8 @@ const cases = [
     language: "English",
     open: "Record a visit…",
     title: "Before you record",
+    microphone: "The recording will use this microphone: ",
+    microphoneMissing: "The app could not find a microphone.",
     ask: "Ask each person out loud",
     acknowledge: "I asked everyone, and each person said yes.",
     decline: "Do not record",
@@ -21,6 +23,8 @@ const cases = [
     language: "Español",
     open: "Grabar una consulta…",
     title: "Antes de grabar",
+    microphone: "La grabación usará este micrófono: ",
+    microphoneMissing: "La aplicación no encontró ningún micrófono.",
     ask: "Pregunte en voz alta a cada persona",
     acknowledge: "Pregunté a todos y cada persona dijo que sí.",
     decline: "No grabar",
@@ -37,6 +41,7 @@ const cases = [
 
 export async function checkRecordingConsent(page) {
   await page.addInitScript(() => {
+    window.microphone = "Synthetic Microphone";
     let attempt = 0;
     let phase = "idle";
     window.calls = [];
@@ -53,6 +58,7 @@ export async function checkRecordingConsent(page) {
           window.calls.push(command);
           return { attemptId: String(++attempt), promptVersion: "recording-1" };
         }
+        if (command === "microphone_name") return window.microphone;
         window.calls.push([command, args]);
         if (command === "start_recording") phase = "starting";
       },
@@ -92,6 +98,12 @@ export async function checkRecordingConsent(page) {
     }
 
     await openAndConfirm();
+    await dialog.getByText(`${labels.microphone}Synthetic Microphone`).waitFor();
+    await page.evaluate(() => (window.microphone = "Synthetic Headset"));
+    await dialog.getByText(`${labels.microphone}Synthetic Headset`).waitFor();
+    await page.evaluate(() => (window.microphone = null));
+    await dialog.getByText(labels.microphoneMissing).waitFor();
+    assert.equal(await consent.isChecked(), true);
     await page.keyboard.press("Escape");
     await expectRefusal("1");
 

@@ -34,6 +34,9 @@ Run `npm run test:playback`. The test starts its own local server.
 1. Select **Record a visit…** and type a passphrase of at least 12 characters
    twice. Keep it to open the recording. The app does not store
    it and has no recovery method yet.
+   Check the name of the microphone that the app will use. To change it, choose
+   another sound input in your computer's settings. The app reads the name
+   without turning on the microphone.
 2. Ask everyone out loud, including your clinician. Check the box and select
    **Start recording**. To refuse, select **Do not record** or press Escape.
 3. The first time, macOS asks whether the app may use the microphone.

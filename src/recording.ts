@@ -82,6 +82,9 @@ export async function beginConsent(): Promise<ConsentPrompt> {
 export const cancelConsent = ({ attemptId }: ConsentPrompt) =>
   invoke<void>("cancel_recording_consent", { attemptId });
 
+/** The microphone that a recording would use now, or null if there is none. */
+export const microphoneName = () => invoke<string | null>("microphone_name");
+
 export const startRecording = (
   prompt: ConsentPrompt,
   acknowledged: boolean,

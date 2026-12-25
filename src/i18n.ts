@@ -51,6 +51,8 @@ type RecordingMessages = {
   openAnother: string;
   title: string;
   notice: string;
+  microphone: (name: string) => string;
+  microphoneMissing: string;
   passphraseHeading: string;
   lossWarning: string;
   askHeading: string;
@@ -172,6 +174,9 @@ export const messages: Record<Language, Messages> = {
       title: "Before you record",
       notice:
         "The microphone is off. It turns on after you select “Start recording” and stays on until you stop.",
+      microphone: (name) => `The recording will use this microphone: ${name}`,
+      microphoneMissing:
+        "The app could not find a microphone. Connect one and select it as the sound input.",
       passphraseHeading: "1. Choose a passphrase",
       lossWarning:
         "You need this passphrase to open the recording. The app does not store it and cannot reset it.",
@@ -393,6 +398,9 @@ export const messages: Record<Language, Messages> = {
       title: "Antes de grabar",
       notice:
         "El micrófono está apagado. Se enciende cuando usted elige «Iniciar grabación» y sigue encendido hasta que la detenga.",
+      microphone: (name) => `La grabación usará este micrófono: ${name}`,
+      microphoneMissing:
+        "La aplicación no encontró ningún micrófono. Conecte uno y elíjalo como entrada de sonido.",
       passphraseHeading: "1. Elija una frase de contraseña",
       lossWarning:
         "Necesita esta frase de contraseña para abrir la grabación. La aplicación no la guarda ni puede restablecerla.",
