@@ -4,16 +4,17 @@ Patient Side Scribe is a free, open-source app for patients who want to remember
 what happened at a medical appointment. The goal is to let you look up a follow-up
 task and replay the moment it came up.
 
-**Status: early development, Phase 1.** The desktop app can record a visit in
+**Status: early development, before version 0.1.** The desktop app can record a visit in
 English or Spanish after you confirm that everyone agreed. It saves the audio in
 an encrypted folder. You can list, play, and delete those recordings in the app.
 It does not transcribe yet. It also shows one fictional visit. Recording and
 playback have been tested only with synthetic audio, so do not rely on the app for
 a real appointment.
-We're targeting macOS, Windows, Android, and iPhone. Release dates and device requirements are open.
-The first release will support one patient profile, with the interface,
+Version 0.1 will support macOS and Windows. Android and iPhone will come later
+and work without a computer. Release dates and device requirements are open.
+Version 0.1 will support one patient profile, with the interface,
 consent prompts, and transcription available in English and Spanish.
-Phones will work independently, without a computer.
+See the [roadmap](roadmap.md) for what 0.1 includes.
 
 ## Run the development build
 
@@ -178,11 +179,11 @@ fictional visit only. Copies must match the bundled sample. Recordings use a dif
 
 1. Ask everyone present for permission to record. Confirm consent in the app
    before starting the microphone. The app will ask every time.
-2. Record the visit. On phones, recording will continue when you lock the
-   screen or switch apps. If a call interrupts capture, the app will tell you
+2. Record the visit. Recording will continue when you lock the screen or
+   switch apps. If something interrupts capture, the app will tell you
    and wait for your confirmation before restarting. Stop at any time.
 3. Transcribe the recording on the same device. Tap a timestamp to check
-   what you heard. This is the first planned usable release.
+   what you heard. This is version 0.1.
 4. In a later release, review a plain-language summary with medications,
    follow-up tasks, and questions raised during the visit. Each item will link
    to its source so you can check it.
@@ -191,7 +192,7 @@ Transcription can miss a word or get a number wrong. A summary can repeat that
 mistake. You'll still have the recording if transcription fails and the
 transcript if summarization fails. The app won't diagnose or recommend treatment.
 
-## Planned after the first release
+## Planned after version 0.1
 
 - Prepare questions before a visit, take notes during or afterward, and
   bookmark moments in the recording. Your notes will stay separate from
@@ -207,9 +208,10 @@ transcript if summarization fails. The app won't diagnose or recommend treatment
 ## What stays on your device
 
 The app will process audio, transcripts, and summaries locally, without an
-account, analytics, or cloud inference. You can choose to download models or
-import compatible files offline. Once models are installed, you can use the
-whole visit workflow without an internet connection.
+account, analytics, or cloud inference. The app's own code will
+make no network connections in version 0.1. If the system component that displays
+the interface makes any, we will list them here. You will download the
+transcription model yourself and import the file. A later version may offer downloads in the app.
 
 The app will encrypt your local visit folders and optional SQLite search
 index by default. You can rebuild the index from the folders.

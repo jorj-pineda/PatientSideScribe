@@ -1,59 +1,219 @@
 # Patient Side Scribe development roadmap
 
-**Current phase: 1.** Some Phase 0 work remains open. The first usable milestone is a visit patients can record
-with consent, transcribe offline, and replay by timestamp. Summaries come later.
+**Current target: version 0.1 for macOS and Windows.** Recording, playback, and
+deletion work with synthetic audio. Next, record with real microphones and
+transcribe one saved visit. The app cannot transcribe yet.
 
-Develop macOS and Windows alongside Android and iPhone. Test each milestone on
-desktop and phone hardware early. Track readiness per platform so an issue on
-one device doesn't block testing elsewhere. Linux is a secondary target.
-Each phone must run the full supported workflow locally without a computer.
-Ship each feature in English and Spanish, starting with the single-profile MVP.
+## Version 0.1
 
-## Development and testing order
+A patient can record a visit with consent, transcribe it offline in English or
+Spanish, and select a line to hear that moment. Version 0.1 runs on macOS and
+Windows with one patient profile. The whole workflow works offline, and the
+app's own code makes no network connections.
 
-Use the Mac as the primary development machine. Test next on the available
-iPhone and Windows laptop. Start Android checks on an emulator and verify
-recording on physical hardware before release. This order reflects access to
-devices. Release order remains open.
+### 0.1 is ready when
 
-Use Apple Health and Voice Memos as design references for readable visit
-details and prominent recording controls. Check large text and dark mode
-in both languages. Keep the app free with optional donations and GitHub Sponsors.
+On a physical Mac and a physical Windows laptop, using an installed release build
+and a synthetic visit, a tester can do all of the following without a network
+connection or development tools:
 
-## Phase 0. Establish the shared design and privacy rules
+1. Set up the library passphrase and write down a recovery code.
+2. Confirm consent and record for an hour with the screen locked. Use battery
+   power unless step 1 documents a limit for that computer.
+3. Import the model, then transcribe one visit spoken in English and one spoken
+   in Spanish. Each transcript stays in the language that was spoken.
+4. Quit, reopen, unlock, and play the audio from a transcript line.
+5. Reset a forgotten passphrase with the recovery code.
+6. Delete the visit and find none of its files left in the library.
+
+Every item in steps 1 to 5 below must also be complete.
+
+### Not in 0.1
+
+- Android, iPhone, and Linux.
+- Summaries, translation, and questions about visits.
+- Notes, bookmarks, audio import, search, and multiple profiles.
+- Exports and encrypted archives. Patients can select and copy transcript text.
+- In-app model downloads, a choice of models, and unverified models.
+- Live transcription and speaker labels.
+- Configurable retention. The app keeps audio until the patient deletes it.
+
+Until step 2 works, do not add storage fault tests or player features. Fix bugs
+that lose audio or bypass consent at any time. New files and keys still need
+tests for the behavior they add.
+
+## Path to 0.1
+
+Steps 1 and 2 can run at the same time. Steps 3 to 5 follow step 2 in order.
+Open hardware checks in step 1 do not block steps 3 and 4, but step 1 must be
+complete before step 5. Start the signing decision now, because enrollment and
+identity checks depend on outside organizations.
+
+### Step 1. Record a real visit without losing it
+
+- [ ] Build macOS and Windows installers in CI. They can be unsigned at first.
+      Run the hardware checks below with an installed build.
+- [ ] Record with a real microphone on macOS and Windows. Check the permission
+      prompt, a refusal, app switching, a disconnected device, and Stop from
+      the menu bar and the Windows system tray.
+- [ ] Keep the computer awake while recording and release the request when
+      recording ends for any reason. Warn the patient that closing the lid or
+      choosing Sleep ends the recording.
+- [ ] Record a synthetic visit for an hour with the screen locked and the laptop
+      across the room, once plugged in and once on battery. Check that speech
+      stays audible. Start with a Windows laptop that uses Modern Standby, which
+      may end the request to stay awake on battery. If it does, tell the patient
+      to plug in before recording and document the limit.
+- [ ] Show the name of the microphone that the app will use. Reading the name
+      must not open a stream.
+- [ ] Check forced sleep, wake, and the automatic lock on real hardware.
+- [ ] List, play, lock, and delete a visit in the app on Windows.
+
+**Ready when** both computers save an hour of audio, and every early ending is
+reported with the audio saved so far.
+
+### Step 2. Transcribe one saved visit
+
+Use the existing passphrase unlock. Treat the transcript format as provisional
+until step 3 is complete.
+
+- [ ] Write accuracy targets for each language and get Jorge's approval before
+      running a model. Set separate targets for overall words, numbers and doses,
+      negations, medication names, and invented text.
+- [ ] Compare Whisper Base and Small outside the app on a small synthetic set. If
+      Base misses a target, change the default before building around it.
+- [ ] Build whisper.cpp through whisper-rs on macOS and Windows in CI. Set the
+      oldest supported processor and decide whether to support Intel Macs.
+- [ ] Import a local model file. Accept it only if its size and SHA-256 match
+      [the pinned catalog](models/whisper.json). Check the file again before each
+      use. Test missing, truncated, changed, and wrong files. Replacing the model
+      must not affect recordings or transcripts.
+- [ ] Decrypt and resample the audio to 16 kHz in parts, so memory does not
+      grow with the length of the visit. Keep decrypted audio out of files.
+- [ ] Skip missing and damaged audio and mark the gap in the transcript. Do not
+      replace it with silence. Keep later timestamps aligned with playback.
+- [ ] Let the patient choose the spoken language or automatic detection,
+      separately from the interface language. Keep Whisper's translation off.
+- [ ] Save an encrypted transcript with a format version, the model, the language
+      setting, and the visit ID. Extend deletion to the transcript and its partial files.
+- [ ] Reopen the transcript and select a line to play it.
+
+**Ready when** a saved synthetic visit in either language can be transcribed
+offline, reopened, played from a line, and deleted on both platforms.
+
+### Step 3. Unlock the library once
+
+One library key replaces the passphrase for each recording. The patient types
+nothing secret at the appointment. Fresh consent is still required every time.
+
+- [ ] Create one library identity at first use. Save its private half twice,
+      once locked with the passphrase and once with a random recovery code of
+      at least 128 bits. `age` needs a separate file for each. Keep these files in
+      `Patient Side Scribe` beside `visits`, so one folder backs up everything.
+- [ ] Ask the patient to write down the recovery code and enter it once before
+      the first recording. Explain that losing both secrets is permanent.
+- [ ] Give each new visit its own key, locked to the library's public key.
+- [ ] Reset the passphrase with the recovery code without rewriting visits.
+      Test a reset interrupted at each write.
+- [ ] Before recording, check that the library files are present and belong
+      together. Refuse to record if they do not. Test a partial restore. At
+      unlock, check that the public key matches the private key. A deliberately
+      swapped public key cannot be detected before unlock, so list that risk in
+      the threat model.
+- [ ] Allow first-time setup when only version 1 and 2 visits exist. If any visit
+      needs a missing library key, or its format is unknown, stop and explain how
+      to restore the files. Never create a new library over them.
+- [ ] Keep version 1 and 2 visits readable with their own passphrases. Do not
+      build a migration.
+- [ ] Let the patient delete a visit that will not unlock, after a separate
+      confirmation. Refuse if the visit is being recorded, played, or transcribed,
+      including by another copy of the app. Keep the existing checks for links,
+      unexpected items, and replaced folders.
+- [ ] Document that a backup needs the library key files as well as the visits,
+      and update the instructions for opening a recording without the app.
+
+**Ready when** a patient can record without typing a passphrase, and can recover
+the library on a restored copy after forgetting it.
+
+### Step 4. Make transcripts dependable
+
+- [ ] Run one transcription job at a time, with the key for that visit only. Keep
+      the computer awake while it runs. The idle lock must not stop it. Locking
+      the library, starting a recording, quitting, or canceling must stop it and
+      drop the key. Tell the patient how to retry.
+- [ ] Stop a visit's job and wait for it to end before deleting the visit.
+- [ ] Count scrolling, selecting, and keyboard use in the transcript as activity
+      for the idle lock. When the library locks, remove the transcript text from
+      the interface.
+- [ ] Show progress and allow cancel and retry. A failed or canceled job must
+      keep the audio and any earlier transcript.
+- [ ] Show the transcript warning from [AGENTS.md](AGENTS.md) beside every
+      transcript in the selected language.
+- [ ] Choose one model for 0.1. Test English, Spanish, and mixed speech with
+      noise, overlapping voices, numbers, medication names, and negations.
+      Count text invented over silence. Include synthetic visits that the app
+      recorded across a room on both test computers. Publish the results and
+      known errors.
+- [ ] Measure time and peak memory for an hour of audio on an 8 GB computer.
+      Aim for no longer than the recording itself.
+- [ ] Remove the fictional visit and its encrypted copy from the patient's view.
+
+**Ready when** the chosen model meets the written targets in both languages, and
+canceling or failing at any stage loses no audio.
+
+### Step 5. Release
+
+- [ ] Write a one-page threat model. Cover stolen files, synced copies, visible
+      dates and lengths, malware, lost secrets, model files, and native code.
+- [ ] Audit Rust and npm dependencies in CI.
+- [ ] Watch the installed app and all its child processes, including WebView2,
+      with networking on, from first launch through deletion on each platform.
+      Repeat offline. Any connection from the app's own code blocks the release.
+      Turn off the system webview's own connections where possible. Any that
+      remain must carry no visit data, appear in the release notes and the
+      README, and have Jorge's approval.
+- [ ] Fail CI if the macOS or Windows build gains a network client or a Tauri
+      network plugin. Check the dependencies built for each platform, because
+      `Cargo.lock` also lists clients that these builds do not use.
+- [ ] Bundle WebView2 in the Windows installer so setup works offline.
+- [ ] Search for unencrypted audio and transcript text in app folders, temporary
+      files, and logs after recording, transcription, a crash, and deletion.
+- [ ] Get outside review of the consent wording and the transcript warning in
+      both languages.
+- [ ] Check keyboard use, a screen reader, large text, and dark mode in both
+      languages.
+- [ ] Apply Jorge's signing decision. If approved, sign the Windows installer and
+      sign and notarize the macOS app. If not, publish checksums and tested steps
+      for opening the unsigned app.
+- [ ] Test clean installs and an upgrade that keeps existing visits. Check
+      whether microphone permission survives the upgrade. If an unsigned macOS
+      build loses it, tell patients to grant it again before an appointment.
+- [ ] Publish instructions for installing, setting up the model offline, and
+      backing up. List the model's source and license, the tested devices, and
+      known limits. Provide a security contact and say where fixes are
+      announced, because the app has no updater.
+
+**Ready when** every condition under "0.1 is ready when" passes on the release
+candidate, with the evidence linked from the release notes.
+
+## Completed work
+
+### Phase 0. Shared design and privacy rules
 
 - [x] Create the repository and initial project documentation.
 - [x] Choose Apache-2.0 for the application.
 - [x] Add the Apache-2.0 license text.
 - [x] Scaffold the Tauri v2 desktop shell with React, strict TypeScript, and Rust.
-- [ ] Extract the shared Rust core when mobile builds need it.
-      Keep microphone, storage, and app lifecycle adapters platform-specific.
-- [ ] Launch a minimal build on each priority platform. Document available
-      test devices, signing requirements, and gaps in hardware coverage.
 - [x] Define a versioned visit folder with an opaque ID, consent metadata,
       and audio.
-- [ ] Add the timestamped transcript and summary to the visit folder. Track which transcript
-      produced each summary so edits or retries can't silently invalidate it.
-- [ ] Assign each visit to a profile from the start. Enable app-level encryption
-      by default across visit files, temporary data, and the search index.
-      Design unlock, recovery, and backup without an account.
-      Verify that patients can find, export, and delete their files on phones.
 - [x] Display a synthetic visit in English and Spanish on macOS.
 - [x] Save, reopen after a restart, and delete one passphrase-encrypted copy of
       the synthetic visit on macOS. This trial format has fixed profile and
       visit IDs, no consent record, and no passphrase recovery.
-- [ ] Repeat the encrypted sample workflow on Windows and phones.
-- [ ] Localize consent prompts, settings, and error messages. The consent preview
-      and current errors are in English and Spanish. Settings do not exist yet.
-- [ ] Bundle UI assets locally. Restrict webview permissions and native
-      network access. Keep model installation separate from visit processing.
 - [x] Add ignore rules for private files, synthetic fixtures, and CI checks
       for Rust tests, Clippy, and the frontend build.
 
-**Ready when** the app opens on the test devices, CI passes, and a synthetic
-visit can be saved, reopened, and deleted offline without microphone access.
-
-## Phase 1. Record and recover a visit
+### Phase 1. Record and recover a visit
 
 - [x] Ask for verbal consent from everyone present. Require a fresh confirmation
       in the UI and enforce it in Rust before opening the microphone. Rust
@@ -70,8 +230,6 @@ visit can be saved, reopened, and deleted offline without microphone access.
       stops capture before the next buffer. After a route change, verify that
       a new visit needs fresh consent and ignores late errors from the old input.
       A buffer overrun flags a possible gap without stopping the recording.
-- [ ] Record with a real microphone on macOS and Windows. Check the permission
-      prompt, a refusal, sleep, screen lock, and a disconnected device.
 - [x] Play recordings in the app. List and delete them there. Tested on macOS
       with synthetic recordings.
 - [x] Check each segment's position before playback in version 2 recordings.
@@ -86,12 +244,8 @@ visit can be saved, reopened, and deleted offline without microphone access.
       speaker, advances the clock five minutes, and verifies that playback and
       deletion require another unlock. It then unlocks and deletes the visit.
 - [x] Confirm both the recording and playback processes passed in Windows CI.
-- [ ] Check the automatic lock through real sleep and wake.
-- [ ] Repeat listing, playback, automatic lock, and deletion in the app on Windows and phones.
 - [x] Show recording status and a stop control in the macOS menu bar. Tested with
       a synthetic source while another app was in front.
-- [ ] Check the same control in the Windows system tray. The code compiles for
-      Windows but has not run there.
 - [x] Keep a recording's key and saved audio when syncing its folder fails after
       a segment gets its final name. The recording stops with a storage error.
       Tested with synthetic audio on macOS by denying read access to the folder,
@@ -131,8 +285,6 @@ visit can be saved, reopened, and deleted offline without microphone access.
       reopened every published segment with the passphrase. The test compared
       the synthetic samples, checked for plaintext audio and verified that the
       disk image was detached and removed.
-- [ ] Verify real power loss.
-- [ ] Test microphone hardware, device disconnection, and sleep and wake.
 - [x] Verify interrupted writes on hosted Windows with synthetic audio in CI.
       The partial write, file sync, rename, persistent disk-full and abrupt
       process exit tests passed on Windows as well as macOS.
@@ -145,44 +297,46 @@ visit can be saved, reopened, and deleted offline without microphone access.
       After syncing each file, use `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`
       in the same folder. Refuse to replace an existing destination. Only
       Unix syncs the folder itself. Power-loss behavior remains unverified.
-- [ ] On phones, keep recording through screen lock and app switching. Provide
-      persistent status and a stop control where supported. Test calls and route changes.
-      Show any gap and require fresh confirmation if capture stops.
-- [ ] Keep recordings indefinitely by default. Offer configurable retention.
-      Verify that expiry removes audio while preserving transcript references
-      and clearly marking playback unavailable.
 
-**Ready when** a synthetic recording survives an interruption up to the last
-recoverable audio, and no tested path activates the microphone before consent.
-
-## Phase 2. Deliver the offline transcript MVP
+### Phase 2. Offline transcripts
 
 - [x] Pin multilingual Whisper Base and Small [evaluation files](models/README.md)
       by source revision, byte count and SHA-256. Developers can verify a local
       file offline. Model evaluation and in-app installation remain open.
-- [ ] Offer explicit downloads and offline imports. Show license, version,
-      source, and disk requirements. Verify catalog files against pinned
-      checksums, resume failed downloads, and preserve working installations.
-      Support model selection and removal.
-- [ ] Run whisper.cpp through whisper-rs after recording stops. Show progress,
-      allow cancellation, and retry with a different model without losing audio.
-- [ ] Link transcript segments to playback. Extend visit browsing and deletion
-      to transcripts. Defer live transcription and automatic speaker labels.
-- [ ] Compare multilingual Whisper Base and Small on English and Spanish
-      synthetic speech with noise, overlapping voices, numbers, and negations.
-      Measure errors, peak memory, and time
-      relative to audio duration. Target real time or faster for Base on desktop.
-- [ ] Test the 8 GB desktop baseline and optional 16 GB configuration.
-      Measure phone memory, battery consumption, and heat separately.
 
-**Ready when** a patient can record and transcribe a synthetic visit offline
-in either language, reopen it, play audio from a timestamp, and delete it.
-Verify this workflow on each platform proposed for release.
-Apply the Phase 5 checks before public distribution, including an MVP release.
+## After 0.1
 
-## Phase 3. Add summaries, translations, and visit questions
+The order of these phases is open. Repeat the step 5 checks before each release.
 
-Start synthetic model comparisons during Phase 2. Select open-source defaults
+### Phones
+
+Each phone must run the full supported workflow without a computer.
+
+- [ ] Extract the shared Rust core when mobile builds need it.
+      Keep microphone, storage, and app lifecycle adapters platform-specific.
+- [ ] Launch a minimal build on an iPhone and an Android emulator. Check
+      recording on physical Android hardware before release.
+- [ ] Keep recording through screen lock and app switching. Provide
+      persistent status and a stop control where supported. Test calls and route changes.
+      Show any gap and require fresh confirmation if capture stops.
+- [ ] Verify that patients can find and delete their files on phones.
+- [ ] Measure memory, battery consumption, and heat during transcription.
+- [ ] Plan an Android APK for GitHub Releases and an iPhone TestFlight build.
+
+### Model and storage options
+
+- [ ] Offer explicit in-app downloads. Show license, version, source, and disk
+      requirements. Verify pinned checksums, resume failed downloads, and
+      preserve working installations. Support model selection and removal.
+- [ ] Import other compatible models under their own terms. Label them
+      separately from tested defaults.
+- [ ] Offer configurable retention. Verify that expiry removes audio while
+      preserving transcript references and marking playback unavailable.
+- [ ] Verify real power loss.
+
+### Summaries, translations, and visit questions
+
+Start summary model comparisons after 0.1. Select open-source defaults
 only after checking the exact weights, licenses, and distribution terms.
 
 - [ ] Evaluate quantized GGUF models with llama.cpp. Release Whisper memory
@@ -209,7 +363,7 @@ suite shows no invented medications, doses, or instructions. Document remaining
 errors and limitations. Keep transcript review available on devices where
 summarization cannot run reliably.
 
-## Phase 4. Manage visits and family profiles
+### Visits and family profiles
 
 - [ ] Support notes before, during, and after visits and timestamped bookmarks.
       Keep patient notes separate from transcript evidence in every view.
@@ -232,36 +386,11 @@ summarization cannot run reliably.
 **Ready when** removing the index loses no visit data and a deleted visit stays
 out of search results after a rebuild.
 
-## Phase 5. Verify privacy and safety before each release
-
-- [ ] Audit Tauri capabilities, native dependencies, logs, backup behavior,
-      and the model downloader. Document what the app can and cannot control.
-- [ ] Monitor network activity during synthetic visits with networking enabled.
-      Fail CI on unexpected outbound connections. Repeat the workflow offline.
-- [ ] Test encrypted storage, interrupted writes, recovery, and retention.
-      Check for plaintext remnants in temporary files and search indexes.
-- [ ] Test clean installs, upgrades, model failures, and recovery on each
-      release target. Publish measured device limits and known gaps.
-- [ ] Obtain external review of consent wording and the summary disclaimer.
-      Review synthetic outputs whenever the model or prompt changes.
-
-**Ready when** each release candidate passes the applicable checks and has
-documented evidence for its privacy and accuracy claims.
-
-## Phase 6. Package and distribute by platform
-
-- [ ] Prepare macOS and Windows installers, an Android APK for GitHub Releases,
-      and an iPhone TestFlight build. Plan signing and distribution per platform.
-- [ ] Publish installation instructions, offline setup, a contributor guide,
-      release notes, and a tested device list. Verify installation without
-      development tools.
-
-**Ready when** a patient can install a released build and complete its advertised
-workflow on a supported device.
-
 ## Decisions still open
 
-- Choose unlock and recovery methods and platform backup settings.
-- Select reference devices and models using bilingual accuracy, memory,
-  battery, and latency measurements.
-- Set the release order and signing budget.
+- Signing for 0.1. It requires paid accounts. Without it, macOS and Windows
+  warn patients about the installer. Decide the budget during step 1.
+- Accuracy targets and the default Whisper model. Decide in step 2.
+- The oldest supported macOS and Windows versions and processors, and whether
+  to support Intel Macs. Decide in step 2.
+- The order of work after 0.1.
