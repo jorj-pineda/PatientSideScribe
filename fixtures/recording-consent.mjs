@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+
+const cases = [
+  {
+    language: "English",
+    open: "Record a visit…",
+    title: "Before you record",
+    ask: "Ask each person out loud",
+    acknowledge: "I asked everyone, and each person said yes.",
+    decline: "Do not record",
+    declined: "You chose not to record. Nothing was recorded or saved.",
+    start: "Start recording",
+    starting: "Starting…",
+    passphrase: "New passphrase",
+    repeat: "Repeat the passphrase",
+  },
+  {
+    language: "Español",
+    open: "Grabar una consulta…",
+    title: "Antes de grabar",
+    ask: "Pregunte en voz alta a cada persona",
+    acknowledge: "Pregunté a todos y cada persona dijo que sí.",
+    decline: "No grabar",
+    declined: "Eligió no grabar. No se grabó ni se guardó nada.",
+    start: "Iniciar grabación",
+    starting: "Iniciando…",
+    passphrase: "Nueva frase de contraseña",
+    repeat: "Repita la frase de contraseña",
+  },
+];
+
+export async function checkRecordingConsent(page) {
+  await page.addInitScript(() => {
+    let attempt = 0;
+    let phase = "idle";
+    window.calls = [];
+    window.__TAURI_INTERNALS__ = {
+      async invoke(command, args) {
+        if (command === "recording_status") return { phase };
+        if (command === "list_visits") return { visits: [], skipped: 0 };
+        if (command === "has_sample_copy") return false;
+        if (command === "begin_recording_consent") {
+          window.calls.push(command);
+          return { attemptId: String(++attempt), promptVersion: "recording-1" };
+        }
+        window.calls.push([command, args]);
+        if (command === "start_recording") phase = "starting";
+      },
+    };
+  });
+
+  for (const labels of cases) {
+    await page.goto("/");
+    await page.getByRole("radio", { name: labels.language }).check();
+    const open = page.getByRole("button", { name: labels.open });
+    const dialog = page.getByRole("dialog", { name: labels.title });
+    const consent = dialog.getByRole("checkbox", { name: labels.acknowledge });
+    const start = dialog.getByRole("button", { name: labels.start });
+    const passphrase = "synthetic visit only";
+    const expected = [];
+
+    async function openAndConfirm() {
+      await open.click();
+      await dialog.getByText(labels.ask).waitFor();
+      expected.push("begin_recording_consent");
+      assert.equal(await consent.isChecked(), false);
+      await dialog.getByLabel(labels.passphrase).fill(passphrase);
+      const repeat = dialog.getByLabel(labels.repeat);
+      await repeat.fill(passphrase);
+      assert.equal(await start.isDisabled(), true);
+      await repeat.press("Enter");
+      assert.deepEqual(await page.evaluate(() => window.calls), expected);
+
+      await consent.check();
+    }
+
+    async function expectRefusal(attemptId) {
+      await dialog.waitFor({ state: "hidden" });
+      await page.getByText(labels.declined).waitFor();
+      expected.push(["cancel_recording_consent", { attemptId }]);
+      assert.deepEqual(await page.evaluate(() => window.calls), expected);
+    }
+
+    await openAndConfirm();
+    await page.keyboard.press("Escape");
+    await expectRefusal("1");
+
+    await openAndConfirm();
+    await dialog.getByRole("button", { name: labels.decline }).click();
+    await expectRefusal("2");
+
+    await openAndConfirm();
+    await start.click();
+    await page.getByRole("heading", { name: labels.starting }).waitFor();
+    expected.push(["start_recording", {
+      confirmation: { attemptId: "3", promptVersion: "recording-1", acknowledged: true },
+      passphrase,
+    }]);
+    assert.deepEqual(await page.evaluate(() => window.calls), expected);
+    console.log(`Recording consent passed (${labels.language})`);
+  }
+}

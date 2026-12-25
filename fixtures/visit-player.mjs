@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import { checkRecordingConsent } from "./recording-consent.mjs";
 
 const server = await createServer({ server: { port: 0, hmr: false } });
 let browser;
@@ -23,6 +24,8 @@ try {
   assert.equal(await page.locator("output").textContent(), "Passed");
   assert.equal(errors.length, 0);
   console.log("Visit player seek regression passed");
+  await checkRecordingConsent(page);
+  assert.equal(errors.length, 0);
 } finally {
   await Promise.all([browser?.close(), server.close()]);
 }
