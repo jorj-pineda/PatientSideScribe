@@ -106,6 +106,9 @@ function ActiveRecording({
         {phase !== "stopping" && recording.indicatorFailed && (
           <p className="message error">{text.indicatorFailed}</p>
         )}
+        {phase === "recording" && recording.maySleep && (
+          <p className="message error">{text.maySleep}</p>
+        )}
         {phase === "recording" && recording.quiet && (
           <p className="message error">{text.quiet}</p>
         )}

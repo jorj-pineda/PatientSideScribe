@@ -3,6 +3,7 @@
 mod consent;
 #[cfg(test)]
 mod faults;
+mod keep_awake;
 mod library;
 mod microphone;
 mod playback;
