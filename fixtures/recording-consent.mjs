@@ -34,8 +34,8 @@ const cases = [
     recording: "Grabando",
     lid: "También termina si cierra la tapa",
     maySleep: "La aplicación no pudo mantener activa la computadora.",
-    passphrase: "Nueva frase de contraseña",
-    repeat: "Repita la frase de contraseña",
+    passphrase: "Nueva contraseña",
+    repeat: "Repita la contraseña",
   },
 ];
 
