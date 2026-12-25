@@ -37,6 +37,8 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Verify that recording keeps the computer awake
+        run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe recording::tests::the_computer_stays_awake_only_while_recording -- --exact --ignored --nocapture
       - name: Verify recording recovery on a full NTFS volume
         if: runner.os == 'Windows'
         run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe recording::tests::a_full_ntfs_volume_preserves_the_first_segment -- --exact --ignored --nocapture

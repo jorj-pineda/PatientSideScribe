@@ -11,6 +11,9 @@ const cases = [
     declined: "You chose not to record. Nothing was recorded or saved.",
     start: "Start recording",
     starting: "Starting…",
+    recording: "Recording",
+    lid: "So does closing the lid or choosing Sleep.",
+    maySleep: "The app could not keep the computer awake.",
     passphrase: "New passphrase",
     repeat: "Repeat the passphrase",
   },
@@ -24,6 +27,9 @@ const cases = [
     declined: "Eligió no grabar. No se grabó ni se guardó nada.",
     start: "Iniciar grabación",
     starting: "Iniciando…",
+    recording: "Grabando",
+    lid: "También termina si cierra la tapa",
+    maySleep: "La aplicación no pudo mantener activa la computadora.",
     passphrase: "Nueva frase de contraseña",
     repeat: "Repita la frase de contraseña",
   },
@@ -34,9 +40,13 @@ export async function checkRecordingConsent(page) {
     let attempt = 0;
     let phase = "idle";
     window.calls = [];
+    window.maySleep = false;
+    window.beginCapture = () => (phase = "recording");
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
-        if (command === "recording_status") return { phase };
+        if (command === "recording_status") {
+          return { phase, elapsedMs: 0, level: 0, quiet: false, possibleGaps: 0, maySleep: window.maySleep };
+        }
         if (command === "list_visits") return { visits: [], skipped: 0 };
         if (command === "has_sample_copy") return false;
         if (command === "begin_recording_consent") {
@@ -97,6 +107,13 @@ export async function checkRecordingConsent(page) {
       passphrase,
     }]);
     assert.deepEqual(await page.evaluate(() => window.calls), expected);
+
+    await page.evaluate(() => window.beginCapture());
+    await page.getByRole("heading", { name: labels.recording, exact: true }).waitFor();
+    await page.getByText(labels.lid).waitFor();
+    assert.equal(await page.getByText(labels.maySleep).count(), 0);
+    await page.evaluate(() => (window.maySleep = true));
+    await page.getByText(labels.maySleep).waitFor();
     console.log(`Recording consent passed (${labels.language})`);
   }
 }

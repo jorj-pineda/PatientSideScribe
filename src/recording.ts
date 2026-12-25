@@ -42,6 +42,7 @@ type Progress = {
   level: number;
   quiet: boolean;
   possibleGaps: number;
+  maySleep: boolean;
 };
 
 export type ActiveStatus = (

@@ -69,6 +69,7 @@ type RecordingMessages = {
   stop: string;
   stopFailed: string;
   indicatorFailed: string;
+  maySleep: string;
   level: string;
   quiet: string;
   possibleGaps: string;
@@ -165,7 +166,7 @@ export const messages: Record<Language, Messages> = {
     recording: {
       heading: "Record a visit",
       about:
-        "The app asks for everyone’s permission before every recording. The recording stays on this computer in an encrypted folder.",
+        "The app asks for everyone’s permission before every recording. The recording stays on this computer in an encrypted folder. Keep the lid open while you record. Closing it or choosing Sleep ends the recording.",
       open: "Record a visit…",
       openAnother: "Record another visit…",
       title: "Before you record",
@@ -198,7 +199,7 @@ export const messages: Record<Language, Messages> = {
         starting:
           "The microphone may turn on now. Your computer may ask for permission.",
         recording:
-          "The microphone is on. Closing or reloading this window ends the recording.",
+          "The microphone is on. Closing or reloading this window ends the recording. So does closing the lid or choosing Sleep.",
         stopping: "The microphone is off. The app is saving the last few seconds.",
       },
       cancelStart: "Cancel",
@@ -207,6 +208,8 @@ export const messages: Record<Language, Messages> = {
         "The app could not confirm that the recording stopped. Quit the app to turn off the microphone.",
       indicatorFailed:
         "The app could not show its icon in the menu bar or system tray. Return to this window to stop recording.",
+      maySleep:
+        "The app could not keep the computer awake. If the computer goes to sleep, the recording ends. Use the computer now and then to keep it awake.",
       level: "Microphone level",
       quiet: "No sound for a few seconds. Check that the microphone is not muted or covered.",
       possibleGaps: "The computer was briefly too busy. A moment of audio may be missing.",
@@ -384,7 +387,7 @@ export const messages: Record<Language, Messages> = {
     recording: {
       heading: "Grabar una consulta",
       about:
-        "La aplicación pide el permiso de todos antes de cada grabación. La grabación se queda en esta computadora, en una carpeta cifrada.",
+        "La aplicación pide el permiso de todos antes de cada grabación. La grabación se queda en esta computadora, en una carpeta cifrada. No cierre la tapa mientras graba. Si la cierra o elige «Reposo» o «Suspender», la grabación termina.",
       open: "Grabar una consulta…",
       openAnother: "Grabar otra consulta…",
       title: "Antes de grabar",
@@ -418,7 +421,7 @@ export const messages: Record<Language, Messages> = {
         starting:
           "El micrófono puede activarse ahora. Es posible que su computadora le pida permiso.",
         recording:
-          "El micrófono está encendido. Si cierra o recarga esta ventana, la grabación termina.",
+          "El micrófono está encendido. Si cierra o recarga esta ventana, la grabación termina. También termina si cierra la tapa o elige «Reposo» o «Suspender».",
         stopping:
           "El micrófono está apagado. La aplicación está guardando los últimos segundos.",
       },
@@ -428,6 +431,8 @@ export const messages: Record<Language, Messages> = {
         "La aplicación no pudo confirmar que la grabación se detuvo. Cierre la aplicación para apagar el micrófono.",
       indicatorFailed:
         "La aplicación no pudo mostrar su icono en la barra de menús ni en la bandeja del sistema. Vuelva a esta ventana para detener la grabación.",
+      maySleep:
+        "La aplicación no pudo mantener activa la computadora. Si la computadora entra en reposo, la grabación termina. Use la computadora de vez en cuando para mantenerla activa.",
       level: "Nivel del micrófono",
       quiet:
         "No se oye nada desde hace unos segundos. Revise que el micrófono no esté silenciado ni tapado.",
