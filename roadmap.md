@@ -157,6 +157,9 @@ recoverable audio, and no tested path activates the microphone before consent.
 
 ## Phase 2. Deliver the offline transcript MVP
 
+- [x] Pin multilingual Whisper Base and Small [evaluation files](models/README.md)
+      by source revision, byte count and SHA-256. Developers can verify a local
+      file offline. Model evaluation and in-app installation remain open.
 - [ ] Offer explicit downloads and offline imports. Show license, version,
       source, and disk requirements. Verify catalog files against pinned
       checksums, resume failed downloads, and preserve working installations.
