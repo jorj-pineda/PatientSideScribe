@@ -15,6 +15,8 @@ and work without a computer. Release dates and device requirements are open.
 Version 0.1 will support one patient profile, with the interface,
 consent prompts, and transcription available in English and Spanish.
 See the [roadmap](roadmap.md) for what 0.1 includes.
+To test an installed build with a fictional visit, use the
+[recording checklist for macOS and Windows](recording-checks.md).
 
 ## Run the development build
 
