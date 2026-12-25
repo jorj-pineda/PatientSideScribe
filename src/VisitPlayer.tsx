@@ -20,6 +20,13 @@ type PendingSeek = {
   playAfter: boolean;
 };
 
+function parseTimeMs(value: string) {
+  const time = value.trim();
+  if (!/^([0-5]?\d|\d+:[0-5]\d):[0-5]\d$/.test(time)) return null;
+  const seconds = time.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+  return seconds * 1000;
+}
+
 export function VisitPlayer({
   language,
   visit,
@@ -35,6 +42,8 @@ export function VisitPlayer({
   /** Where the slider is until Rust has moved there. */
   const [target, setTarget] = useState<number | null>(null);
   const pending = useRef<PendingSeek | null>(null);
+  const timeId = useId();
+  const [invalidTime, setInvalidTime] = useState(false);
   const sliderId = useId();
   const playing = playback.state === "playing";
   const position = target ?? playback.positionMs;
@@ -168,6 +177,34 @@ export function VisitPlayer({
         <span>{clockMs(position)}</span>
         <span>{clockMs(durationMs)}</span>
       </p>
+      <form
+        className="time-jump field"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const value = new FormData(event.currentTarget).get("time");
+          const time = parseTimeMs(String(value));
+          const invalid = time === null || time > durationMs;
+          setInvalidTime(invalid);
+          if (!invalid) moveTo(time);
+        }}
+      >
+        <label htmlFor={timeId}>{text.jumpTime}</label>
+        <input
+          id={timeId}
+          name="time"
+          type="text"
+          autoComplete="off"
+          aria-invalid={invalidTime}
+          aria-describedby={invalidTime ? timeId + "-error" : undefined}
+          onChange={() => setInvalidTime(false)}
+        />
+        <button type="submit">{text.go}</button>
+        {invalidTime && (
+          <p id={timeId + "-error"} className="message error" role="alert">
+            {text.invalidTime(clockMs(durationMs))}
+          </p>
+        )}
+      </form>
     </div>
   );
 }

@@ -16,7 +16,13 @@
       flushSync(() => button.click());
     }
 
-    async function checkSeek(moveAgain) {
+    function jump(time) {
+      const input = document.querySelector('input[name="time"]');
+      input.value = time;
+      flushSync(() => input.form.requestSubmit());
+    }
+
+    async function checkSeek(exercise, holdFirstSeek = false) {
       const calls = [];
       let playback = { state: "paused", positionMs: 0 };
       const firstSeek = Promise.withResolvers();
@@ -24,7 +30,7 @@
         if (command === "seek_visit") {
           calls.push(args.positionMs);
           playback = { ...playback, positionMs: args.positionMs };
-          if (moveAgain && calls.length === 1) return firstSeek.promise;
+          if (holdFirstSeek && calls.length === 1) return firstSeek.promise;
         } else if (command === "play_visit") {
           calls.push("play");
           playback = { ...playback, state: "playing" };
@@ -37,25 +43,53 @@
       const root = createRoot(document.querySelector("#player"));
       flushSync(() => root.render(createElement(VisitPlayer, {
         language: "en",
-        visit: { id: "synthetic", durationMs: 60000 },
+        visit: { id: "synthetic", durationMs: 3723500 },
         onError: (error) => calls.push(String(error)),
       })));
 
-      click("Forward 10 seconds");
-      click("Forward 10 seconds");
-      click("Play");
-      if (moveAgain) {
-        click("Forward 10 seconds");
-        firstSeek.resolve(playback);
-      }
-      // Let any delayed seek run after playback has started.
+      exercise();
+      firstSeek.resolve(playback);
+      // Let any delayed seek run before checking the commands.
       await new Promise(resolve => setTimeout(resolve, 300));
       root.unmount();
       return calls;
     }
 
-    const results = [await checkSeek(false), await checkSeek(true)];
-    const expected = [[20000, "play"], [20000, 30000, "play"]];
+    function forwardAndPlay() {
+      click("Forward 10 seconds");
+      click("Forward 10 seconds");
+      click("Play");
+    }
+
+    const results = [
+      await checkSeek(forwardAndPlay),
+      await checkSeek(() => {
+        forwardAndPlay();
+        click("Forward 10 seconds");
+      }, true),
+      await checkSeek(() => jump("1:02:03")),
+      await checkSeek(() => {
+        forwardAndPlay();
+        jump("2:03");
+      }, true),
+      await checkSeek(() => {
+        click("Play");
+        jump("0:00");
+      }),
+      await checkSeek(() => {
+        jump("1:2");
+        jump("1:60");
+        jump("1:02:04");
+      }),
+    ];
+    const expected = [
+      [20000, "play"],
+      [20000, 30000, "play"],
+      [3723000],
+      [20000, 123000, "play"],
+      ["play", 0],
+      [],
+    ];
     document.querySelector("output").textContent = JSON.stringify(results) === JSON.stringify(expected)
       ? "Passed"
       : "Failed: " + JSON.stringify(results);

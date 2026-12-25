@@ -113,6 +113,9 @@ type LibraryMessages = {
   back: string;
   forward: string;
   position: string;
+  jumpTime: string;
+  go: string;
+  invalidTime: (length: string) => string;
   positionOf: (position: string, length: string) => string;
   outputLost: string;
   unreadablePart: (from: string, until: string) => string;
@@ -277,6 +280,9 @@ export const messages: Record<Language, Messages> = {
       back: "Back 10 seconds",
       forward: "Forward 10 seconds",
       position: "Position",
+      jumpTime: "Time (m:ss or h:mm:ss)",
+      go: "Go",
+      invalidTime: (length) => `Enter a time from 0:00 to ${length} using m:ss or h:mm:ss.`,
       positionOf: (position, length) => `${position} of ${length}`,
       outputLost:
         "Playback stopped because the sound output changed or is not available. Check it, then select “Play.”",
@@ -499,6 +505,9 @@ export const messages: Record<Language, Messages> = {
       back: "Retroceder 10 segundos",
       forward: "Avanzar 10 segundos",
       position: "Posición",
+      jumpTime: "Tiempo (m:ss o h:mm:ss)",
+      go: "Ir",
+      invalidTime: (length) => `Ingrese un tiempo entre 0:00 y ${length} en formato m:ss o h:mm:ss.`,
       positionOf: (position, length) => `${position} de ${length}`,
       outputLost:
         "La reproducción se detuvo porque la salida de sonido cambió o no está disponible. Revísela y elija «Reproducir».",
