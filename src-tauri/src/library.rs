@@ -319,12 +319,17 @@ mod tests {
 
         fn with(state: FakeState) -> Self {
             let home = tempdir().unwrap();
+            let folder = save(home.path(), ID).folder;
+            Self::with_visit(home, folder, state)
+        }
+
+        fn with_visit(home: TempDir, folder: PathBuf, state: FakeState) -> Self {
             let speaker = FakeSpeaker(Arc::new(state));
             let clock = FakeClock(Arc::new(Mutex::new(Moment::now())));
             let time = clock.0.clone();
             Self {
                 clock,
-                folder: save(home.path(), ID).folder,
+                folder,
                 home,
                 library: Library::with_clock(speaker.clone(), move || *time.lock().unwrap()),
                 speaker,
@@ -356,6 +361,10 @@ mod tests {
 
         /// Waits until these samples have come out, at the recording's rate.
         fn pull(&self, count: usize) -> Vec<i16> {
+            self.pull_at(count, RATE)
+        }
+
+        fn pull_at(&self, count: usize, rate: u32) -> Vec<i16> {
             let mut source = self.speaker.0.source.lock().unwrap();
             let source = source.as_mut().unwrap();
             let mut heard = Vec::new();
@@ -365,7 +374,7 @@ mod tests {
                 match source.ready() {
                     0 => thread::sleep(Duration::from_millis(1)),
                     _ => {
-                        source.next_sample(RATE);
+                        source.next_sample(rate);
                         heard.push(source.latest());
                     }
                 }
@@ -396,6 +405,63 @@ mod tests {
             let source = source.as_mut().unwrap();
             assert!((0..100).all(|_| source.next_sample(RATE) == 0.0));
         }
+    }
+
+    #[test]
+    fn plays_locks_and_deletes_a_recording_after_restart() {
+        use crate::recording::tests::{record_visit, wait_for_recording_child, RATE as INPUT_RATE};
+        use crate::saved_visits::list;
+        use serde_json::{json, to_value};
+        use std::{env, process::Command};
+
+        const CHILD_HOME: &str = "PATIENT_SIDE_SCRIBE_RESTART_TEST_HOME";
+        let audio: Vec<_> = (0..6 * INPUT_RATE).map(|n| (n / 2) as i16).collect();
+        if let Some(home) = env::var_os(CHILD_HOME) {
+            return record_visit(home.into(), &audio);
+        }
+
+        let home = tempdir().unwrap();
+        let child = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "library::tests::plays_locks_and_deletes_a_recording_after_restart",
+            ])
+            .env(CHILD_HOME, home.path())
+            .spawn()
+            .unwrap();
+        let exit = wait_for_recording_child(child);
+        assert!(exit.success(), "{exit}");
+
+        let listing = to_value(list(home.path()).unwrap()).unwrap();
+        assert_eq!(listing["visits"].as_array().unwrap().len(), 1);
+        let visit = &listing["visits"][0];
+        assert_eq!(visit["audioFiles"], 2);
+        assert_eq!(visit["hasEndFile"], true);
+        let name = visit["id"].as_str().unwrap();
+        let id = id(name);
+        let path = folder(home.path(), name);
+        let rig = Rig::with_visit(home, path, FakeState::default());
+        assert_eq!(rig.library.play(&id), Err(LibraryError::Locked));
+        let details = to_value(rig.unlock(name).unwrap()).unwrap();
+        assert_eq!(details["promptVersion"], "recording-1");
+        assert_eq!(details["ending"]["kind"], "stopped");
+        assert_eq!(details["durationMs"], 6000);
+        rig.library.play(&id).unwrap();
+        assert!(rig.pull_at(audio.len(), INPUT_RATE) == audio);
+
+        rig.library.pause();
+        rig.clock.advance(4 * MINUTE);
+        assert!(rig.library.status(&id).is_ok());
+        rig.clock.advance(MINUTE);
+        assert_eq!(rig.library.play(&id), Err(LibraryError::Locked));
+        assert_eq!(rig.library.delete(&id), Err(LibraryError::Locked));
+        rig.unlock(name).unwrap();
+        rig.library.delete(&id).unwrap();
+        assert!(!rig.folder.exists());
+        assert_eq!(
+            to_value(list(rig.home.path()).unwrap()).unwrap(),
+            json!({"visits": [], "skipped": 0})
+        );
     }
 
     #[test]

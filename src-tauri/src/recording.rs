@@ -650,7 +650,7 @@ impl Meter {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         collections::HashSet,
         env, fs,
@@ -676,7 +676,25 @@ mod tests {
     use crate::saved_visits::{self, LibraryError, UnlockedVisit, VisitId};
 
     const PASSPHRASE: &str = "pretend hiccup diary";
-    const RATE: u32 = 8000;
+    pub(crate) const RATE: u32 = 8000;
+
+    pub(crate) fn record_visit(home: PathBuf, audio: &[i16]) {
+        let rig = Rig::new();
+        rig.recorder
+            .start(home, &rig.answer(true), PASSPHRASE.into(), || ())
+            .unwrap();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        for (index, buffer) in audio.chunks(RATE as usize / 2).enumerate() {
+            rig.hear(index as u64 * 500, buffer);
+        }
+        let duration = audio.len() as u64 * 1000 / u64::from(RATE);
+        rig.wait_for(|status| matches!(status, Status::Recording(p) if p.elapsed_ms == duration));
+        rig.recorder.stop();
+        let Status::Finished { saved } = rig.wait_until_ended() else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert_eq!(open_visit(&saved.folder).visit["version"], 2);
+    }
 
     /// Stands in for a microphone. The test decides when audio arrives.
     #[derive(Clone, Default)]
@@ -1920,24 +1938,11 @@ mod tests {
         path
     }
 
-    fn run_crash_child(test: &str, crash: CrashAt) -> TempDir {
-        if let Some(dir) = env::var_os(CRASH_CHILD_DIR) {
-            record_then_die(test, Path::new(&dir), crash);
-        }
-
-        let dir = tempdir().unwrap();
-        let mut child = Command::new(env::current_exe().unwrap())
-            .args(crash_child_args(test))
-            .current_dir(dir.path())
-            .env(CRASH_CHILD_DIR, dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
+    pub(crate) fn wait_for_recording_child(mut child: process::Child) -> process::ExitStatus {
         let start = Instant::now();
-        let exit = loop {
+        loop {
             if let Some(exit) = child.try_wait().unwrap() {
-                break exit;
+                return exit;
             }
             if start.elapsed() > Duration::from_secs(90) {
                 child.kill().unwrap();
@@ -1945,7 +1950,24 @@ mod tests {
                 panic!("the recording process did not exit");
             }
             thread::sleep(TICK);
-        };
+        }
+    }
+
+    fn run_crash_child(test: &str, crash: CrashAt) -> TempDir {
+        if let Some(dir) = env::var_os(CRASH_CHILD_DIR) {
+            record_then_die(test, Path::new(&dir), crash);
+        }
+
+        let dir = tempdir().unwrap();
+        let child = Command::new(env::current_exe().unwrap())
+            .args(crash_child_args(test))
+            .current_dir(dir.path())
+            .env(CRASH_CHILD_DIR, dir.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let exit = wait_for_recording_child(child);
         assert_eq!(exit.code(), Some(CRASH_EXIT_CODE), "{exit}");
 
         dir
