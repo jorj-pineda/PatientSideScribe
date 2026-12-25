@@ -7,7 +7,29 @@ clinic visits (with consent), transcribes them on-device, and turns them into
 plain-language summaries the patient can keep. The app is for **patients**, not
 clinicians — it gives them a usable record of what happened in the visit.
 
-See [roadmap.md](roadmap.md) for the phased development plan.
+See [roadmap.md](roadmap.md) for the development plan.
+
+## Current target: version 0.1
+
+Version 0.1 lets a patient record a visit with consent, transcribe it offline in
+English or Spanish, and replay it from a transcript line. It supports macOS and
+Windows only. The roadmap defines when it is ready.
+
+Before starting work:
+
+- Pick an open item from the earliest unfinished step under "Path to 0.1" in
+  the roadmap. Steps 1 and 2 can run at the same time. Hardware checks that
+  only Jorge can run do not block steps 3 and 4.
+- Do not start work listed under "Not in 0.1" or "After 0.1" unless Jorge asks
+  for it. Suggest it instead.
+- Until step 2 works, do not add storage fault tests or player features. Fix
+  bugs that lose audio or bypass consent at any time.
+- Check a roadmap item only when its evidence exists. A synthetic test does not
+  complete a hardware item. Name the computer and system version you tested.
+- Ask Jorge to decide accuracy targets, signing, and spending. Do not set or
+  lower a target to make a model pass.
+
+Some rules below cover features planned after 0.1. They apply when that work starts.
 
 ## Product and design
 
@@ -32,18 +54,18 @@ visible focus, and light and dark themes. Keep recording status unambiguous.
 
 | Layer | Technology | Notes |
 |---|---|---|
-| Shell | Tauri v2 | Target macOS, Windows, Android, and iPhone in parallel. Linux is secondary. |
+| Shell | Tauri v2 | Target macOS and Windows for 0.1. Android and iPhone come later. Linux is secondary. |
 | Backend | Rust | Own consent, recording, visit state, file access, and inference. Isolate platform-specific adapters. |
 | Frontend | React + TypeScript | Bundle assets locally. Request actions through narrow commands and display progress events. |
-| Transcription | whisper.cpp via whisper-rs | Process saved audio after recording. Preserve timestamps for playback. |
-| Summarization | Evaluate llama.cpp with GGUF | Select models using synthetic evaluations. Validate structured output and source references. |
+| Transcription | whisper.cpp via whisper-rs | Process saved audio after recording. Preserve timestamps for playback. Import one checksum-pinned model in 0.1. |
+| Summarization | Evaluate llama.cpp with GGUF | After 0.1. Select models using synthetic evaluations. Validate structured output and source references. |
 
 Target 8 GB of desktop RAM with optional larger models for 16 GB machines.
 Measure phone limits separately. Run inference jobs off the UI thread and
 release transcription model memory before loading the summarizer.
 
-Phones must complete every supported workflow on-device without a desktop.
-Support English and Spanish from the MVP onward, including consent, settings,
+When phone work starts, phones must complete every supported workflow on-device
+without a desktop. Support English and Spanish from 0.1 onward, including consent, settings,
 errors, transcription, and all subsequent patient-facing features.
 
 ## Visit storage and recovery
@@ -58,15 +80,39 @@ errors, transcription, and all subsequent patient-facing features.
   warn about external copies. Enable application-level encryption by default
   for audio, metadata, notes, bookmarks, transcripts, translations, summaries,
   saved questions and answers, and the index. Protect temporary files too.
-- Assign visits to one profile in the MVP. Later, support separate patient
+- Assign visits to one profile in 0.1. Later, support separate patient
   profiles for caregivers. Scope search, answers, exports, and deletion to
   the selected profile.
-- Keep audio by default. Allow configurable retention. When audio expires,
+- Keep audio by default. After 0.1, allow configurable retention. When audio expires,
   preserve the transcript and mark playback unavailable. Never remove a
   source file outside the library when deleting an imported recording.
 - Require explicit patient action for sharing or exporting text, PDFs,
   transcripts, original audio, and encrypted backup or transfer archives.
   Explain which copies may be unencrypted before export.
+
+### Library key
+
+Step 3 of the roadmap replaces the passphrase for each recording with one
+library key. Follow these rules when you build or change it.
+
+- Lock each visit's own key to the library's public key. Recording must not need
+  the library's private key.
+- Keep two locked copies of the private key, one for the passphrase and one for
+  the recovery code. Never store or log either secret.
+- Keep the key files in `Patient Side Scribe` beside `visits`.
+- Never create a new library identity while visits depend on the current one. A
+  passphrase reset may replace only the copy locked with the passphrase. Check
+  that the new copy opens before replacing the old one.
+- Drop the unlocked private key after five idle minutes, including time asleep.
+  Also drop it when a recording starts and when the patient locks or quits.
+  Remove visit text from the interface at the same time.
+- Give a transcription job the key for one visit only. Drop it when the job
+  finishes, fails, or is canceled. Locking the library, starting a recording, or
+  quitting cancels the job. The idle lock does not. If a job finishes while the
+  library is locked, save the encrypted transcript and show none of its text
+  until the patient unlocks.
+- Recording has priority over transcription. Deleting a visit stops its job first.
+- Keep version 1 and 2 visits readable with their own passphrases.
 
 ## Recording consent
 
@@ -80,6 +126,8 @@ Enforce these rules on every platform.
 - Continue active recording through screen lock and app switching. Show a
   persistent indicator and stop control where supported. If capture actually
   stops, report the gap and require fresh confirmation before restarting.
+- Keep the computer awake only while recording or transcribing. Never treat
+  waking up as permission to resume a recording that stopped.
 - For existing audio, require acknowledgment of recording consent before
   import. Store the acknowledgment separately from in-app recording consent.
   Importing a file must never open the microphone.
@@ -87,6 +135,28 @@ Enforce these rules on every platform.
 
 Do not attempt to determine the user's jurisdiction automatically. Present the
 consent prompt every time and let the user decide.
+
+## Safety rules — transcripts
+
+Whisper can mishear a dose, drop a "not", or write fluent text over silence.
+
+1. **Warn beside every transcript.** Show this text in the selected language.
+   It needs outside review before release.
+   > This transcript was created by a local AI model. It can miss words, get them
+   > wrong, or include words nobody said. Play the recording to check anything
+   > important, such as medicines, doses, and instructions.
+
+   > Un modelo de IA local creó esta transcripción. Puede omitir palabras,
+   > equivocarse o incluir palabras que nadie dijo. Escuche la grabación para
+   > comprobar todo lo importante, como medicinas, dosis e indicaciones.
+2. **Show gaps.** Mark missing or damaged audio in the transcript. Never fill it
+   with silence or guessed text.
+3. **Keep timestamps true.** Selecting a line must play the audio it came from,
+   including after a gap.
+4. **Do not correct the model silently.** Never rewrite medication names,
+   numbers, or negations after transcription.
+5. **Keep the spoken language.** The patient chooses it separately from the
+   interface language. Never turn on Whisper's translation.
 
 ## Safety rules — health-app output
 
@@ -129,7 +199,9 @@ agent must follow these rules:
   visit transcripts with placeholder names and fictional conditions.
 - Do not add analytics, telemetry, remote assets, or automatic crash uploads.
   Keep visit content and sensitive paths out of logs and diagnostics.
-- Limit networking to explicit model downloads. Isolate downloads from visit
+- Version 0.1 code makes no network connections. Patients import a verified model
+  file. The roadmap covers connections made by the system webview itself.
+  After 0.1, limit networking to explicit model downloads. Isolate downloads from visit
   data, verify catalog checksums, and support offline model imports. Never
   fall back to cloud inference or automatic device transfers.
 - Test for outbound connections during synthetic visits on each release target.
@@ -157,8 +229,9 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-Choose acceleration backends after testing each platform. Document the
-actual feature flags and mobile build commands when scaffolding exists.
+Choose acceleration backends after testing each platform. Set an explicit
+processor baseline for native code so a build does not depend on the CI machine.
+Document the actual feature flags.
 
 ## Code style
 
@@ -197,5 +270,5 @@ PatientSideScribe/
 
 ## What to read next
 
-- [roadmap.md](roadmap.md) — phased plan from empty repo to release.
+- [roadmap.md](roadmap.md) — the 0.1 definition, the path to it, and later work.
 - [README.md](README.md) — project overview shown on GitHub.
