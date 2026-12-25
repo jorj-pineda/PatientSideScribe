@@ -80,6 +80,12 @@ visit can be saved, reopened, and deleted offline without microphone access.
 - [x] Lock an unlocked recording after 5 minutes without playback or use of the
       playback controls, including time asleep. Tested with synthetic recordings
       and simulated clocks.
+- [x] Verify the Rust visit workflow across processes on macOS. A child process
+      confirms consent and saves a synthetic version 2 recording. After it exits,
+      the parent lists and unlocks the visit, checks every sample through a fake
+      speaker, advances the clock five minutes, and verifies that playback and
+      deletion require another unlock. It then unlocks and deletes the visit.
+- [ ] Confirm the same test passes in Windows CI.
 - [ ] Check the automatic lock through real sleep and wake.
 - [ ] Repeat listing, playback, automatic lock, and deletion on Windows and phones.
 - [x] Show recording status and a stop control in the macOS menu bar. Tested with

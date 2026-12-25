@@ -650,7 +650,7 @@ impl Meter {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         collections::HashSet,
         env, fs,
@@ -676,7 +676,25 @@ mod tests {
     use crate::saved_visits::{self, LibraryError, UnlockedVisit, VisitId};
 
     const PASSPHRASE: &str = "pretend hiccup diary";
-    const RATE: u32 = 8000;
+    pub(crate) const RATE: u32 = 8000;
+
+    pub(crate) fn record_visit(home: PathBuf, audio: &[i16]) {
+        let rig = Rig::new();
+        rig.recorder
+            .start(home, &rig.answer(true), PASSPHRASE.into(), || ())
+            .unwrap();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        for (index, buffer) in audio.chunks(RATE as usize / 2).enumerate() {
+            rig.hear(index as u64 * 500, buffer);
+        }
+        let duration = audio.len() as u64 * 1000 / u64::from(RATE);
+        rig.wait_for(|status| matches!(status, Status::Recording(p) if p.elapsed_ms == duration));
+        rig.recorder.stop();
+        let Status::Finished { saved } = rig.wait_until_ended() else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert_eq!(open_visit(&saved.folder).visit["version"], 2);
+    }
 
     /// Stands in for a microphone. The test decides when audio arrives.
     #[derive(Clone, Default)]
