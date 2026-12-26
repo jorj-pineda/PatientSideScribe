@@ -55,3 +55,23 @@ decision against the actual fixture label. A false negative loses speech.
 
 Run `python models/screen/test_speech.py` to check the frame boundary and
 input validation without downloading weights.
+
+## Compare one synthetic clip
+
+Use whisper.cpp at `c331e9ca30b539cb5104150cabd654b6d6cd011c`. Build the
+release CLI with Metal on Apple silicon. Verify the local Turbo file with
+[the catalog verifier](../README.md). Use a fresh output directory per run.
+
+```sh
+model=/path/to/ggml-large-v3-turbo.bin
+clip=/path/to/synthetic.wav
+language=en
+whisper-cli -m "$model" -l "$language" -bs 1 -bo 1 -nf -t 4 -otxt -of baseline -f "$clip"
+whisper-cli -m "$model" -l "$language" -bs 1 -bo 1 -nf -t 4 -otxt -of prompted -f "$clip" \
+  --prompt "$(cat "models/screen/$language.txt")"
+```
+
+Set `language=es` for Spanish. Keep translation off. Use the same two
+outputs for the speech-gated conditions if the gate accepts the clip.
+Otherwise score both gated conditions as empty and keep the ungated
+outputs for comparison.
