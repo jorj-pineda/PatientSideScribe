@@ -15,7 +15,8 @@ async function verify(model, path) {
 const [id, path] = process.argv.slice(2);
 const model = catalog.candidates.find(candidate => candidate.id === id);
 if (!model || !path || process.argv.length !== 4) {
-  console.error("Usage: node models/verify.mjs <base|small> <local-file>");
+  const ids = catalog.candidates.map(candidate => candidate.id).join("|");
+  console.error(`Usage: node models/verify.mjs <${ids}> <local-file>`);
   process.exitCode = 2;
 } else {
   try {
