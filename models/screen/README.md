@@ -52,3 +52,6 @@ python models/screen/speech.py silero.onnx silence.wav speech.wav noise.wav
 The JSON list follows argument order. Expect `[false, true, false]` for
 silence, clear speech and stationary noise with no speech. Check each
 decision against the actual fixture label. A false negative loses speech.
+
+Run `python models/screen/test_speech.py` to check the frame boundary and
+input validation without downloading weights.
