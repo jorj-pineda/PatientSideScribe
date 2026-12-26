@@ -75,3 +75,5 @@ Set `language=es` for Spanish. Keep translation off. Use the same two
 outputs for the speech-gated conditions if the gate accepts the clip.
 Otherwise score both gated conditions as empty and keep the ungated
 outputs for comparison.
+
+See the [paired results and failure examples](results.md).
