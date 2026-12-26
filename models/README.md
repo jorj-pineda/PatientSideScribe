@@ -1,8 +1,9 @@
 # Whisper evaluation files
 
 [The catalog](whisper.json) pins three multilingual whisper.cpp conversions for
-English and Spanish evaluation. None has qualified as the default. See the [Turbo screening protocol](screen/README.md). The app does not
-download, install, or run these files yet.
+English and Spanish evaluation. None has qualified as the default.
+See the [Turbo screening protocol](screen/README.md). The app does not download,
+install, or run these files yet.
 
 If you already have a local candidate, run one of these commands from the
 repository root with Node.js 22.12 or newer. Replace the example path with yours.
