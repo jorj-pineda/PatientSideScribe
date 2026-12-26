@@ -1,8 +1,9 @@
 # Whisper evaluation files
 
-[The catalog](whisper.json) pins two multilingual whisper.cpp conversions for
-English and Spanish evaluation. Neither is a tested default. The app does not
-download, install, or run these files yet.
+[The catalog](whisper.json) pins three multilingual whisper.cpp conversions for
+English and Spanish evaluation. None has qualified as the default.
+See the [Turbo screening protocol](screen/README.md). The app does not download,
+install, or run these files yet.
 
 If you already have a local candidate, run one of these commands from the
 repository root with Node.js 22.12 or newer. Replace the example path with yours.
@@ -10,6 +11,7 @@ repository root with Node.js 22.12 or newer. Replace the example path with yours
 ```sh
 node models/verify.mjs base "/path/to/ggml-base.bin"
 node models/verify.mjs small "/path/to/ggml-small.bin"
+node models/verify.mjs large-v3-turbo "/path/to/ggml-large-v3-turbo.bin"
 ```
 
 The command reads the file locally and compares its byte count and SHA-256
