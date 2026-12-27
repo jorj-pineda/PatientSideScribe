@@ -59,3 +59,29 @@ returned fifteen. Two Spanish recordings were closer to the alternative.
 The differences are small. A same-voice comparison cannot establish what
 a person hears or separate pronunciation from timing differences. Flag
 these five clips for blind listening and keep them in all scores.
+
+## Reply results
+
+Each of five questions ran twice per language, with the voices switching
+roles. The same original reply audio appeared alone and after its question.
+We checked sample equality after saving both copies. Isolated replies had
+500 ms of silence on either side. The positive answer replaced “No” with a
+newly synthesized “Yes” or “Sí” at the same gain. The silent control replaced
+“No” with zero samples of the same duration. Neither test used a detector.
+
+| Exact answer check | English | Mexican Spanish |
+| --- | ---: | ---: |
+| “No” alone | 6/10 | 0/10 |
+| “No” after a question | 8/10 | 2/10 |
+| Positive after a question | 9/10 | 5/10 |
+| No answer word on silent controls | 10/10 | 10/10 |
+
+One contextual English miss was “Nope”, which preserved the meaning.
+The other lost the reply. Spanish errors included “Nos” and omissions.
+The silent control checks only for yes or no, not all invented text.
+Context helped on this small sample but did not solve lost replies.
+
+Run `python answers.py es /path/to/outputs` or use `en`. Supply ten UTF-8
+text outputs per group named `isolated0.txt` through `isolated9.txt` and
+likewise for `question`, `positive` and `silent`. Inspect flagged examples
+against the recording. An exact answer token cannot prove correct meaning.
