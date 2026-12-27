@@ -87,3 +87,42 @@ replies but extended 201 ms into one Spanish pause beyond the one-second
 margin. Exact reply matches at 0.1 were 7/10 in English and 1/10 in Spanish.
 Adding 600 ms of context on each side gave the same totals. These settings
 were tried after seeing the misses. None solved the problem.
+
+## Short prompt results
+
+On MacBookPro18,3 with macOS 26.7.3, all 648 audio hashes matched the
+[original screen](results.md). We ran the short prompt once on every clip
+and rescored the two saved runs. No clips were excluded. The earlier
+whole-clip gate kept every speech clip and rejected all non-speech clips.
+
+| Short prompt | Word error | Pairs correct | Doses correct | Negations correct | Names correct |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| English clear | 1.52% | 303/306 | 150/153 | 153/153 | 92/153 |
+| English room | 2.71% | 303/306 | 151/153 | 152/153 | 74/153 |
+| Spanish clear | 10.05% | 282/302 | 151/151 | 136/151 | 94/151 |
+| Spanish room | 6.18% | 282/302 | 151/151 | 137/151 | 79/151 |
+
+The next table counts correct spellings for the same six scripted names
+and the remaining 34. Each cell shows no prompt / original list / short list.
+
+| Input | Six selected names | Remaining names |
+| --- | ---: | ---: |
+| English clear | 10 / 21 / 19 of 24 | 78 / 88 / 73 of 129 |
+| English room | 5 / 14 / 15 of 24 | 62 / 73 / 59 of 129 |
+| Spanish clear | 16 / 19 / 20 of 23 | 76 / 91 / 74 of 128 |
+| Spanish room | 16 / 18 / 19 of 23 | 63 / 81 / 60 of 128 |
+
+The short list helped the six names compared with no prompt but hurt the
+remaining names in all four groups. Reject the short prompt.
+
+- It produced citalopram for escitalopram in Spanish clear 015, 079 and
+  148 and room 079 and 148. Citalopram was absent from the short list.
+- English clear 044 still gave 15 mg for scripted 50 mg. English room
+  113 still added “20” to “I brought my notes”.
+- Without the gate, ten minutes of non-speech generated 90 normalized
+  words in English and 583 in Spanish. Nine of ten Spanish noise clips
+  included metformina. Gating isolated clips reduced both totals to zero.
+
+Next, independently check the synthesized replies and shared dose errors.
+Test short replies with their preceding question before selecting a
+segmentation strategy. Never infer a missing reply from the question.
