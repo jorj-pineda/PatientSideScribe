@@ -85,3 +85,32 @@ Run `python answers.py es /path/to/outputs` or use `en`. Supply ten UTF-8
 text outputs per group named `isolated0.txt` through `isolated9.txt` and
 likewise for `question`, `positive` and `silent`. Inspect flagged examples
 against the recording. An exact answer token cannot prove correct meaning.
+
+## Beam search results on December 27, 2026
+
+**Keep beam search out of the app.** On MacBookPro18,3 running macOS
+26.7.3, we replayed 326 English and 322 Mexican Spanish files once with
+the [original CLI settings](README.md#compare-one-synthetic-clip) except
+for `-bs 3` instead of `-bs 1`. No prompt. All audio and model hashes
+matched. The CLI logged three beams and the requested language for every
+file. Compare with the [greedy results](results.md).
+
+| Input | Word error | Pairs correct | Doses correct | Negations correct | Names, greedy → beam |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| English clear | 69/4614 | 304/306 | 151/153 | 153/153 | 88 → 95 of 153 |
+| English room | 108/4614 | 305/306 | 152/153 | 153/153 | 67 → 70 of 153 |
+| Spanish clear | 218/4078 | 284/302 | 151/151 | 136/151 | 92 → 93 of 151 |
+| Spanish room | 239/4078 | 280/302 | 151/151 | 138/151 | 79 → 79 of 151 |
+
+- English room 053 changed from the scripted 50 mg to 15 mg. Room 089
+  regained the plural unit “milligrams”, so the aggregate dose score
+  hid the new error. English clear 044 still gave 15 mg instead of 50 mg.
+- All four previously observed Spanish escitalopram substitutions persisted.
+  English room 113 still added “20” before “notes”.
+- Without the speech check, English kept 40 invented words per ten minutes
+  without speech. Spanish increased from 20 to 100. The saved speech
+  decisions reject all 40 isolated controls and leave all speech untouched.
+
+No tested decoder meets the medication targets. Before another model
+comparison, get blinded human readings of the disputed synthetic clips.
+Keep original outputs and references separate from any later annotations.
