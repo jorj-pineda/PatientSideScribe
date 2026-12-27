@@ -47,3 +47,43 @@ After the 0.5 run, repeat the detector with `--threshold 0.25` and
 `--threshold 0.1`. These are exploratory settings on the same recordings.
 They do not change the accuracy targets. Compare the number of missing
 replies and the number of pauses that retain audio in their interiors.
+
+## Results on December 26, 2026
+
+The whole-clip check from the [previous screen](results.md) does not suffice
+for continuous visits. Keep this experiment outside the app.
+
+We reused exchanges 000 through 010 from the same corpus. Piper generated
+each isolated reply. Odd replies used the second voice and even replies the
+first, counting from zero. Replies 1, 2, 5, 6 and 9 were quieter. Each visit
+contained ten minutes without speech. Total duration was 11:58 in English
+and 12:21 in Mexican Spanish. This is one synthetic recording per language
+with deliberately long pauses. Nobody independently verified pronunciation.
+
+| Unprompted Turbo with threshold 0.5 | English | Mexican Spanish |
+| --- | ---: | ---: |
+| Replies retained by detector | 8/10 | 10/10 |
+| Replies transcribed as just “No” after splitting | 7/10 | 0/10 |
+| Words timed inside pauses before splitting | 323 | 1,352 |
+| Words timed inside pauses after splitting | 0 | 0 |
+
+Count a line only if both timestamps fall inside the middle 28 seconds of
+a pause. Count repetitions even for zero-duration lines. The whole-file
+outputs repeated “No” in English and “No tomé otra pastilla” in Spanish.
+These are counts of output words, not distinct utterances. Repeated lines
+made it impossible to reliably match the original replies by timestamp.
+
+In the split run, compare each reply interval with the single word “No”,
+ignoring case and punctuation. The detector missed quiet English replies
+5 and 9. Turbo rendered reply 3 as “Well”. Spanish outputs included “¡Ah!”
+and “No sé”. All 11 exchanges per language had some output. The detector
+removed up to 145 ms at the edges of some exchanges. We verified each
+retained sample against the input and added its interval start to local
+timestamps. None ran past the source interval. This checks the mapping,
+not word alignment or the audibility of the omitted edges.
+
+At 0.25, the detector still missed one English reply. At 0.1 it kept all
+replies but extended 201 ms into one Spanish pause beyond the one-second
+margin. Exact reply matches at 0.1 were 7/10 in English and 1/10 in Spanish.
+Adding 600 ms of context on each side gave the same totals. These settings
+were tried after seeing the misses. None solved the problem.
