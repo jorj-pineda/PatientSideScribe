@@ -21,3 +21,22 @@ merge padded intervals separated by at most one second. Never join audio
 across discarded pauses. Count missed replies separately from replies the
 recognizer drops. Check for spurious intervals inside pauses, lost exchanges
 and timestamp drift. A missing reply is a failure even if other metrics pass.
+
+## Audit a synthetic visit
+
+Use the [speech check environment](README.md#run-the-speech-check). Label
+each source block before concatenating. Save a JSON array of rows in
+playback order. Each row holds a label, a kind (`exchange`, `pause` or
+`reply`), the first sample and the exclusive end sample. Start at zero,
+use 16 kHz mono audio and include every sample exactly once.
+
+```sh
+python speech.py --intervals silero.onnx visit.wav > intervals.json
+python check_pauses.py events.json intervals.json
+```
+
+A missed event retained zero samples. A partial event needs inspection
+because padding at the end of a synthesized line can be silent. The pause
+check ignores the first and last second of each 30-second pause. Check the
+detector separately from the transcript. A retained “No” may still be
+omitted, repeated or changed by the recognizer.
