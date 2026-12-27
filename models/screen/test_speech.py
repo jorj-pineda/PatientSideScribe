@@ -24,6 +24,9 @@ class SpeechTest(unittest.TestCase):
         detector = Detector()
         sf.write(self.clip, np.r_[0.25, np.zeros(511), 0.25], 16000)
         self.assertTrue(has_speech(detector, self.clip))
+        sf.write(self.clip, np.array([0.25]), 16000)
+        self.assertFalse(has_speech(detector, self.clip))
+        self.assertTrue(has_speech(detector, self.clip, 0.25))
         sf.write(self.clip, np.zeros(512), 16000)
         self.assertFalse(has_speech(detector, self.clip))
 

@@ -40,3 +40,10 @@ because padding at the end of a synthesized line can be silent. The pause
 check ignores the first and last second of each 30-second pause. Check the
 detector separately from the transcript. A retained “No” may still be
 omitted, repeated or changed by the recognizer.
+
+## Follow-up checks
+
+After the 0.5 run, repeat the detector with `--threshold 0.25` and
+`--threshold 0.1`. These are exploratory settings on the same recordings.
+They do not change the accuracy targets. Compare the number of missing
+replies and the number of pauses that retain audio in their interiors.

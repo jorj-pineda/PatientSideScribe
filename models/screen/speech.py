@@ -12,7 +12,7 @@ import soundfile as sf
 SILERO_SHA256 = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
 
 
-def speech_frames(session, path):
+def speech_frames(session, path, threshold=0.5):
     audio, rate = sf.read(path, dtype="float32")
     if rate != 16000 or audio.ndim != 1 or not len(audio):
         raise ValueError("Expected nonempty mono 16 kHz audio")
@@ -24,12 +24,12 @@ def speech_frames(session, path):
         probability, state = session.run(
             None, {"input": frame, "state": state, "sr": np.array(rate, dtype=np.int64)}
         )
-        if probability.item() >= 0.5:
+        if probability.item() >= threshold:
             yield start, min(start + 512, len(audio))
 
 
-def has_speech(session, path):
-    return next(speech_frames(session, path), None) is not None
+def has_speech(session, path, threshold=0.5):
+    return next(speech_frames(session, path, threshold), None) is not None
 
 
 def intervals(frames, length):
@@ -49,6 +49,10 @@ def intervals(frames, length):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--intervals", action="store_true", help="return sample ranges per clip")
+    parser.add_argument(
+        "--threshold", type=float, choices=(0.1, 0.25, 0.5), default=0.5,
+        help="minimum speech probability for a frame",
+    )
     parser.add_argument("model", type=Path)
     parser.add_argument("clips", nargs="+", type=Path)
     args = parser.parse_args()
@@ -61,11 +65,11 @@ def main():
     session = ort.InferenceSession(weights, options, providers=["CPUExecutionProvider"])
     if args.intervals:
         results = [
-            intervals(speech_frames(session, path), sf.info(path).frames)
+            intervals(speech_frames(session, path, args.threshold), sf.info(path).frames)
             for path in args.clips
         ]
     else:
-        results = [has_speech(session, path) for path in args.clips]
+        results = [has_speech(session, path, args.threshold) for path in args.clips]
     print(json.dumps(results))
 
 
