@@ -89,3 +89,5 @@ See the [full Whisper Large-v3 comparison](large-v3.md).
 See the [Skydive AI listening comparison](skydive.md).
 
 See the [paired Piper and macOS voice results](mac-voices.md).
+
+See the [full macOS and Piper comparison](mac-full.md).

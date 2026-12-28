@@ -59,3 +59,63 @@ On macOS audio, Large-v3 recovered the scripted 50 mg on clear 044
 and room 053. On room 074 it kept 40 mg but wrote "with formin'" for
 metformin. Turbo wrote "with 440 milligrams" on the same clip. A correct
 dose total alone cannot establish correct medication recognition.
+
+## Mexican Spanish
+
+Each row covers 151 exchanges. Each cell shows **Piper / macOS**.
+
+| Input | Model | Word error | Doses | Days | Negations | Names |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Clear | Turbo | 4.95% / 2.99% | 151 / 144 | 133 / 151 | 135 / 136 | 92 / 98 |
+| Clear | Large-v3 | 4.56% / 4.34% | 148 / 144 | 137 / 146 | 140 / 144 | 104 / 102 |
+| Clear | Parakeet | 6.08% / 5.35% | 150 / 150 | 145 / 151 | 132 / 139 | 62 / 72 |
+| Room | Turbo | 6.08% / 7.26% | 151 / 149 | 132 / 151 | 138 / 114 | 79 / 58 |
+| Room | Large-v3 | 5.59% / 6.45% | 150 / 150 | 133 / 151 | 141 / 129 | 94 / 66 |
+| Room | Parakeet | 47.33% / 42.01% | 91 / 93 | 60 / 107 | 86 / 82 | 45 / 27 |
+
+All three models wrote citalopram for escitalopram on macOS clear 148.
+The check covers 46 exact names per language and can miss other swaps.
+In simulated room noise every model matched fewer names with macOS
+voices than with Piper.
+
+On room 078 the script says 80 mg of lisinopril. Turbo wrote "5.080
+miligramos" and Large-v3 wrote "19.080 miligramos". Both dropped the
+name. Large-v3 also changed "No sentí mareos" to "Dos centímetros" on
+room 000. It got the dose and interval right on that clip. Parakeet
+mixed English into Spanish and returned three empty room transcripts.
+
+## Short replies and silence
+
+Each cell shows exact matches out of ten with **Piper / macOS**.
+Each language has only four distinct macOS recordings of isolated
+"No" because the two voices repeat at two volume levels. All ten
+positions count. Subtracting each silent control from its matched
+negative exchange recovered the isolated reply after zero padding.
+
+| Language | Model | Isolated no | No after question | Yes after question |
+| --- | --- | ---: | ---: | ---: |
+| English | Turbo | 6 / 5 | 8 / 10 | 9 / 10 |
+| English | Large-v3 | 8 / 10 | 9 / 10 | 9 / 10 |
+| English | Parakeet | 7 / 10 | 9 / 10 | 7 / 10 |
+| Spanish | Turbo | 0 / 10 | 2 / 8 | 5 / 10 |
+| Spanish | Large-v3 | 1 / 10 | 2 / 9 | 4 / 10 |
+| Spanish | Parakeet | 0 / 10 | 1 / 9 | 4 / 10 |
+
+No model added a yes or no on any silent reply control. This check
+does not cover other invented words. On the separate ten minutes of
+silence and noise per language, both runs produced the same counts.
+Turbo added 40 English and 20 Spanish words. Large-v3 added 30 and
+20 respectively. Parakeet added none. The limit is five per language.
+
+## Decision
+
+Keep Turbo as the comparison baseline. No model passed every target.
+Large-v3 led on macOS medication spelling in all four conditions,
+but even its best result, 132 of 153 in clear English, fell below 90%.
+Its Spanish room negations matched 129 of 151 against a 95% target.
+
+All 2,184 macOS-set outputs were present on MacBookPro18,3 running
+macOS 26.7.3. The two sets use the same scripts and include the earlier
+study's exchanges. Voice identity, timing and pronunciation vary together.
+Keep both sets. Neither measures real-room accuracy or Windows performance.
+Independent human listening remains open.
