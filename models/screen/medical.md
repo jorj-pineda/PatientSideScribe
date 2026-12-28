@@ -62,3 +62,49 @@ seven previous misses became matches and three matches became misses.
   model recovered both phrases but wrote "14 vidas" for "14 días" on 000.
 - On clear Piper 067 it wrote "80 mil gramos" for 80 mg. No transcript
   received a spelling or dose correction.
+
+## English stress test
+
+Each row covers 153 exchanges. Word error is a percentage. The other
+columns count correct fields. Name counts compare all three models.
+
+| Voices | Audio | Medical word error | Doses | Days | Negations | Medical names | Large-v3 names | Turbo names |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| macOS | Clear | 0.52% | 153 | 153 | 153 | 132 | 132 | 107 |
+| macOS | Room | 1.91% | 153 | 153 | 153 | 111 | 112 | 80 |
+| Piper | Clear | 0.89% | 152 | 153 | 153 | 122 | 121 | 88 |
+| Piper | Room | 1.45% | 152 | 153 | 153 | 108 | 104 | 67 |
+
+On macOS clear speech, four spelling gains and four losses canceled
+out against standard Large-v3. On Piper clear 044 and room 053, both
+models wrote 15 mg instead of 50 mg. On room 113 both inserted "20"
+before "notes".
+
+## Short answers and silence
+
+Each cell counts matches out of ten using the [reply rule](answers.py).
+The last column checks only for an invented yes or no. Each language
+has four distinct isolated macOS replies across ten positions.
+
+| Voices | Language | Isolated no | No after question | Yes after question | No answer on silent controls |
+| --- | --- | ---: | ---: | ---: | ---: |
+| macOS | Spanish | 10 | 10 | 10 | 10 |
+| Piper | Spanish | 2 | 2 | 4 | 10 |
+| macOS | English | 10 | 10 | 10 | 10 |
+| Piper | English | 8 | 9 | 9 | 10 |
+
+On ten minutes of isolated silence and noise per language, the medical
+model added 20 Spanish words and 30 English words. The limit is five.
+Both sets use the same non-speech files.
+
+## Decision
+
+Keep Turbo as the baseline. The medical model missed every medication
+spelling threshold and still changed doses and negations. The Spanish
+gain over standard Large-v3 depended on the voices. The comparison
+cannot separate fine-tuning effects from quantization and conversion.
+
+All 1,456 outputs were present on MacBookPro18,3 running macOS 26.7.3.
+The two sets repeat scripts, including the disputed synthetic examples.
+These results do not establish human intelligibility, real-room accuracy
+or Windows performance.
