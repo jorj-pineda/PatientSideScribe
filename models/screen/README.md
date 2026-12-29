@@ -115,3 +115,5 @@ See the [local Turbo adapter pilot](lora.md).
 See the [500-sentence bilingual safety pilot](safety-pilot.md).
 
 See the [paired pronunciation and medication study](pronunciation.md).
+
+See the [blind AI listening check](blind-names.md).
