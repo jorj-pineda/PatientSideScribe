@@ -103,3 +103,5 @@ See the [Turbo and Large-v3 disagreement study](disagreement.md).
 See the [medication vocabulary comparison across voices](vocabulary.md).
 
 See the [noise reduction test on synthetic visits](denoise.md).
+
+See the [DeepFilterNet3 speech enhancement study](deepfilter.md).
