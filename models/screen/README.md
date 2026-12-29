@@ -113,3 +113,5 @@ See the [NVIDIA Canary-1B-v2 comparison](canary.md).
 See the [local Turbo adapter pilot](lora.md).
 
 See the [500-sentence bilingual safety pilot](safety-pilot.md).
+
+See the [paired pronunciation and medication study](pronunciation.md).
