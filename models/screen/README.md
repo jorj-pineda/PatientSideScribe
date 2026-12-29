@@ -97,3 +97,5 @@ See the [Spanish medical Whisper comparison](medical.md).
 See the [Turbo medication continuation experiment](continuations.md).
 
 See the [Turbo uncertainty and replay study](uncertainty.md).
+
+See the [Turbo and Large-v3 disagreement study](disagreement.md).
