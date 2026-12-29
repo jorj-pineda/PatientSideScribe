@@ -31,3 +31,31 @@ Count misses by field and check wrong medication substitutions separately.
 Report alerts on exchanges where both fields matched, plus controls
 without medication. Segment endpoints are candidate replay locations.
 An exchange hit does not prove that a particular word was localized.
+
+## Repeat the flag calculation
+
+Pass the JSON file's `transcription` array to this Python function.
+Each result is either `None` or a pair of the minimum score and the
+segment's millisecond offsets. Ties keep the first segment. In the unit
+pattern, the lookbehind excludes a preceding letter.
+
+```python
+import re
+
+UNIT = re.compile(r"(?<![^\W\d_])(?:mg|milligrams|miligramos)\b", re.IGNORECASE)
+
+
+def scores(segments):
+    line = clip = None
+    for segment in segments:
+        for token in segment["tokens"]:
+            if token["id"] >= 50257 or not any(c.isalnum() for c in token["text"]):
+                continue
+            p = token["p"]
+            if clip is None or p < clip[0]:
+                clip = (p, segment["offsets"])
+            if UNIT.search(segment["text"]) and (line is None or p < line[0]):
+                line = (p, segment["offsets"])
+    return line, clip
+
+```
