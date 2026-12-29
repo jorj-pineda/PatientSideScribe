@@ -26,3 +26,21 @@ exact spelling on and off the list. Inspect changes in both directions,
 including new medication substitutions, numbers, negations, silence
 and short replies. Use the [corrected number check](mac-full.md#scoring).
 Keep the experiment outside the app unless all approved targets pass.
+
+## Why the setting fails
+
+Reject this setting. In clear Mexican Spanish from Piper, the filter
+turned "Citalopam" on 015 and "citalopran" on 079 into **citalopram**.
+Both scripts say **escitalopram**. The original spellings were already
+wrong. The new outputs exactly name a different medication.
+
+The same condition gained two correct spellings, carvedilol on 003 and
+losartán on 046. A count of correct words alone hides the substitutions.
+In simulated room noise, Piper lost two correct names on 033 and 139
+and gained one on 048.
+
+Both citalopram and escitalopram appear on the Spanish list. Once the
+decoder starts with "cita", only citalopram fits that prefix. The
+filter checks spelling without establishing which medicine was spoken.
+This is a failure against the script. The [Skydive AI comparison](skydive.md)
+does not establish how a human would hear those synthetic voices.
