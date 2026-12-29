@@ -107,3 +107,5 @@ See the [noise reduction test on synthetic visits](denoise.md).
 See the [DeepFilterNet3 speech enhancement study](deepfilter.md).
 
 See the [Qwen3-ASR comparison with Turbo](qwen.md).
+
+See the [NVIDIA Canary-1B-v2 comparison](canary.md).
