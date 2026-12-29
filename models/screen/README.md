@@ -95,3 +95,5 @@ See the [full macOS and Piper comparison](mac-full.md).
 See the [Spanish medical Whisper comparison](medical.md).
 
 See the [Turbo medication continuation experiment](continuations.md).
+
+See the [Turbo uncertainty and replay study](uncertainty.md).
