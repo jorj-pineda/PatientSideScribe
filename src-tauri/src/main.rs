@@ -15,6 +15,7 @@ mod sample_copy;
 mod saved_visits;
 mod speaker;
 mod speech_audio;
+mod transcript_file;
 mod transcription;
 mod visit_folder;
 mod whisper;
@@ -38,6 +39,7 @@ use tauri::{
     webview::{PageLoadEvent, PermissionResponse},
     AppHandle, Manager, RunEvent, Runtime, State, WebviewWindow, WindowEvent,
 };
+use transcript_file::SavedTranscript;
 use transcription::{Job, SpokenLanguage, TranscriptionError};
 use whisper::Whisper;
 
@@ -88,6 +90,7 @@ fn main() -> tauri::Result<()> {
             start_transcription,
             transcription_status,
             cancel_transcription,
+            saved_transcript,
             has_sample_copy,
             save_sample_copy,
             reopen_sample_copy,
@@ -265,8 +268,16 @@ fn transcription_status(
 fn cancel_transcription(
     library: State<'_, Library>,
     visit_id: VisitId,
-) -> Result<(), LibraryError> {
+) -> Result<Option<transcription::Status>, LibraryError> {
     library.cancel_transcription(&visit_id)
+}
+
+#[tauri::command(async)]
+fn saved_transcript(
+    library: State<'_, Library>,
+    visit_id: VisitId,
+) -> Result<SavedTranscript, LibraryError> {
+    library.saved_transcript(&visit_id)
 }
 
 #[tauri::command]

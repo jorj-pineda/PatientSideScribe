@@ -17,7 +17,10 @@ use std::{
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::Serialize;
 
-use crate::saved_visits::{UnlockedVisit, VisitDetails};
+use crate::{
+    saved_visits::{UnlockedVisit, VisitDetails},
+    transcript_file::SavedTranscript,
+};
 
 const BUFFER_SECONDS: usize = 2;
 const TICK: Duration = Duration::from_millis(20);
@@ -316,6 +319,10 @@ impl Player {
             },
             State::OutputLost => Playback::OutputLost { position_ms },
         }
+    }
+
+    pub fn transcript(&self) -> SavedTranscript {
+        self.visit.transcript()
     }
 
     /// For reading audio alongside playback. Hold a strong reference only for one

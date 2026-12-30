@@ -1,9 +1,10 @@
-//! Turns one unlocked visit into text on its own thread. The text exists only in
-//! memory and only for as long as the session that asked for it.
+//! Turns one unlocked visit into text on its own thread and saves it, encrypted,
+//! with the visit.
 //!
 //! The thread never touches the library or its lock. It borrows the visit for
-//! one read at a time and reports to a `Job`, so once the library drops that
-//! `Job`, the thread has no key and nobody can see its result.
+//! one read at a time and reports to a `Job`. It saves only while it holds that
+//! job's status, so once the library has dropped the `Job`, the thread has no
+//! key and writes nothing.
 
 use std::{
     iter::Peekable,
@@ -19,6 +20,7 @@ use crate::{
     models::{ModelError, Stopper, Task},
     saved_visits::UnlockedVisit,
     speech_audio::{Part, SpeechAudio, SpeechError, SPEECH_RATE},
+    transcript_file::Transcript,
 };
 
 /// Whisper takes in 30 seconds at a time.
@@ -31,7 +33,7 @@ const SAMPLES_PER_TICK: u64 = SPEECH_RATE as u64 / 100;
 const SAMPLES_PER_MS: u64 = SPEECH_RATE as u64 / 1000;
 
 /// What people spoke in the visit, whatever language the interface is in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpokenLanguage {
     #[serde(rename = "en")]
     English,
@@ -43,11 +45,12 @@ pub enum SpokenLanguage {
 }
 
 /// Times count from the start of the visit, like positions in playback.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase"
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
 )]
 pub enum Entry {
     /// `text` is exactly what the model returned.
@@ -68,6 +71,8 @@ pub enum TranscriptionError {
     NoAudio,
     OutOfMemory,
     Failed,
+    /// The text was ready, but it could not be written to the visit's folder.
+    NotSaved,
     #[serde(untagged)]
     Model(ModelError),
 }
@@ -88,7 +93,7 @@ impl From<SpeechError> for TranscriptionError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Status {
     /// Checking and loading the model.
@@ -96,9 +101,8 @@ pub enum Status {
     Transcribing {
         percent: u8,
     },
-    Done {
-        entries: Vec<Entry>,
-    },
+    /// The transcript is saved with the visit.
+    Done,
     Failed {
         error: TranscriptionError,
     },
@@ -121,8 +125,9 @@ pub trait Recognizer {
     ) -> Result<Vec<Heard>, TranscriptionError>;
 }
 
-/// A transcription and its result. Dropping this cancels the work and forgets
-/// the text.
+/// A transcription in progress or its outcome. Dropping this cancels the work.
+/// If the transcript is being saved at that moment, dropping waits for the
+/// write, so nothing changes in the visit's folder afterward.
 pub struct Job {
     stopper: Stopper,
     status: Arc<Mutex<Status>>,
@@ -130,7 +135,7 @@ pub struct Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        self.stopper.stop(ModelError::Canceled);
+        self.cancel();
     }
 }
 
@@ -148,34 +153,57 @@ impl Job {
             status: Arc::new(Mutex::new(Status::Loading)),
         };
         let status = Arc::downgrade(&job.status);
-        let publish = move |next| {
-            if let Some(status) = status.upgrade() {
-                *lock(&status) = next;
-            }
-        };
         thread::Builder::new()
             .name("transcription".into())
             .spawn(move || {
                 let work = || {
-                    transcribe(visit, &task, language, load, |percent| {
-                        publish(Status::Transcribing { percent });
+                    transcribe(visit.clone(), &task, language, load, |percent| {
+                        if let Some(status) = status.upgrade() {
+                            *lock(&status) = Status::Transcribing { percent };
+                        }
                     })
                 };
                 let result =
                     catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(TranscriptionError::Failed));
+                let Some(status) = status.upgrade() else {
+                    return;
+                };
+                let mut status = lock(&status);
+                let saved = result.and_then(|entries| {
+                    task.keep_going()?;
+                    let transcript = Transcript {
+                        model: task.model(),
+                        language,
+                        entries,
+                    };
+                    let visit = visit.upgrade().ok_or(TranscriptionError::Locked)?;
+                    visit
+                        .save_transcript(&transcript)
+                        .map_err(|_| TranscriptionError::NotSaved)
+                });
                 // Before the interface can offer to start again.
                 drop(task);
-                publish(match result {
-                    Ok(entries) => Status::Done { entries },
+                *status = match saved {
+                    Ok(()) => Status::Done,
                     Err(error) => Status::Failed { error },
-                });
+                };
             })
             .map_err(|_| TranscriptionError::Failed)?;
         Ok(job)
     }
 
     pub fn status(&self) -> Status {
-        lock(&self.status).clone()
+        *lock(&self.status)
+    }
+
+    /// Returns the outcome if the work had already ended. Otherwise nothing is
+    /// saved from here on.
+    pub fn cancel(&self) -> Option<Status> {
+        self.stopper.stop(ModelError::Canceled);
+        match self.status() {
+            Status::Loading | Status::Transcribing { .. } => None,
+            ended => Some(ended),
+        }
     }
 }
 
@@ -446,26 +474,10 @@ mod tests {
     #[test]
     fn the_interface_gets_the_shapes_it_expects() {
         let status = |status: Status| serde_json::to_value(status).unwrap();
-        let entries = vec![
-            Entry::Speech {
-                start_ms: 0,
-                end_ms: 1500,
-                text: " No.".into(),
-            },
-            Entry::Gap {
-                start_ms: 5000,
-                end_ms: 10_000,
-            },
-        ];
-        assert_eq!(
-            status(Status::Done { entries }),
-            json!({"state": "done", "entries": [
-                {"kind": "speech", "startMs": 0, "endMs": 1500, "text": " No."},
-                {"kind": "gap", "startMs": 5000, "endMs": 10_000},
-            ]})
-        );
+        assert_eq!(status(Status::Done), json!({"state": "done"}));
         for (error, name) in [
             (TranscriptionError::NoAudio, "noAudio"),
+            (TranscriptionError::NotSaved, "notSaved"),
             (ModelError::NotInstalled.into(), "notInstalled"),
         ] {
             let expected = json!({"state": "failed", "error": name});

@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { type Language, messages } from "./i18n";
 import {
   cancelTranscription,
+  type SavedTranscript,
+  savedTranscript,
   type SpokenLanguage,
   spokenLanguages,
   startTranscription,
@@ -10,23 +12,27 @@ import {
   type TranscriptionStatus,
   transcriptionStatus,
 } from "./transcription";
+import type { VisitDetails } from "./library";
 import { clockMs } from "./visit";
 
 const pollMs = 500;
 
-type Work = TranscriptionStatus | { state: "idle" } | { state: "starting" };
+type Work = TranscriptionStatus | { state: "idle" | "starting" | "canceling" };
 
 /** Mounted only while the visit is unlocked, so locking removes the text. */
 export function TranscriptPanel({
   language,
-  visitId,
+  visit,
   onSessionError,
 }: {
   language: Language;
-  visitId: string;
+  visit: VisitDetails;
   onSessionError: (error: unknown) => void;
 }) {
   const text = messages[language].transcription;
+  const visitId = visit.id;
+  /** `null` until Rust has answered. */
+  const [saved, setSaved] = useState<SavedTranscript | null>(null);
   const [spoken, setSpoken] = useState<SpokenLanguage>("auto");
   const [work, setWork] = useState<Work>({ state: "idle" });
   const sectionRef = useRef<HTMLElement>(null);
@@ -37,7 +43,9 @@ export function TranscriptPanel({
   const progressId = useId();
   const { state } = work;
   const working = state === "loading" || state === "transcribing";
-  const busy = working || state === "starting";
+  const busy = working || state === "starting" || state === "canceling";
+  const hasSpeech =
+    saved?.state === "ready" && saved.entries.some((entry) => entry.kind === "speech");
 
   // The button that started a step is gone afterward. Leave focus alone if the
   // patient has moved on to something else.
@@ -49,6 +57,21 @@ export function TranscriptPanel({
   }, [busy]);
 
   useEffect(() => {
+    let disposed = false;
+    savedTranscript(visitId).then(
+      (found) => {
+        if (!disposed) setSaved(found);
+      },
+      (error) => {
+        if (!disposed) onSessionError(error);
+      },
+    );
+    return () => {
+      disposed = true;
+    };
+  }, [visitId]);
+
+  useEffect(() => {
     if (!working) return;
     let disposed = false;
     let timer: number | undefined;
@@ -56,6 +79,11 @@ export function TranscriptPanel({
       try {
         const next = await transcriptionStatus(visitId);
         if (disposed) return;
+        if (next?.state === "done" || next?.state === "failed") {
+          const found = await savedTranscript(visitId);
+          if (disposed) return;
+          setSaved(found);
+        }
         setWork(next ?? { state: "idle" });
         timer = window.setTimeout(refresh, pollMs);
       } catch (error) {
@@ -82,42 +110,52 @@ export function TranscriptPanel({
   }
 
   async function cancel() {
-    setWork({ state: "failed", error: "canceled" });
+    setWork({ state: "canceling" });
     try {
-      await cancelTranscription(visitId);
+      const ended = await cancelTranscription(visitId);
+      if (ended) setSaved(await savedTranscript(visitId));
+      setWork(ended ?? { state: "failed", error: "canceled" });
     } catch (error) {
       onSessionError(error);
     }
   }
 
+  if (!visit.playable && (!saved || saved.state === "none")) return null;
+
   return (
     <section ref={sectionRef} className="transcription" aria-labelledby={headingId}>
       <h4 id={headingId}>{text.heading}</h4>
-      <p className="secondary">{text.temporary}</p>
-
-      <fieldset className="choices" disabled={busy} aria-describedby={hintId}>
-        <legend>{text.spoken}</legend>
-        <p id={hintId} className="secondary">
-          {text.wrongLanguage}
-        </p>
-        {spokenLanguages.map((option) => (
-          <label key={option}>
-            <input
-              type="radio"
-              name={choiceName}
-              value={option}
-              checked={option === spoken}
-              onChange={() => setSpoken(option)}
-            />
-            <span>{text.languages[option]}</span>
-          </label>
-        ))}
-      </fieldset>
+      {visit.playable && (
+        <>
+          <p className="secondary">{text.about}</p>
+          <fieldset className="choices" disabled={busy} aria-describedby={hintId}>
+            <legend>{text.spoken}</legend>
+            <p id={hintId} className="secondary">
+              {text.wrongLanguage}
+            </p>
+            {spokenLanguages.map((option) => (
+              <label key={option}>
+                <input
+                  type="radio"
+                  name={choiceName}
+                  value={option}
+                  checked={option === spoken}
+                  onChange={() => setSpoken(option)}
+                />
+                <span>{text.languages[option]}</span>
+              </label>
+            ))}
+          </fieldset>
+        </>
+      )}
 
       <div role="status">
+        {!saved && <p className="message">{text.opening}</p>}
         {busy && (
           <p ref={statusRef} tabIndex={-1} className="message">
-            {state === "transcribing" ? text.transcribing : text.loading}
+            {state === "transcribing" && text.transcribing}
+            {state === "canceling" && text.canceling}
+            {(state === "starting" || state === "loading") && text.loading}
           </p>
         )}
         {work.state === "failed" && (
@@ -125,11 +163,12 @@ export function TranscriptPanel({
             {text.errors[work.error]}
           </p>
         )}
-        {work.state === "done" && (
+        {state === "done" && saved?.state === "ready" && (
           <p ref={statusRef} tabIndex={-1} className="message">
-            {work.entries.some((entry) => entry.kind === "speech") ? text.done : text.noSpeech}
+            {text.done}
           </p>
         )}
+        {saved?.state === "unreadable" && <p className="message error">{text.unreadable}</p>}
       </div>
       {work.state === "transcribing" && (
         <div className="transcription-progress">
@@ -138,20 +177,24 @@ export function TranscriptPanel({
           <span aria-hidden="true">{work.percent}%</span>
         </div>
       )}
-      {busy ? (
+      {busy && (
         <button type="button" disabled={!working} onClick={() => void cancel()}>
           {text.cancel}
         </button>
-      ) : (
-        <button type="button" onClick={() => void start()}>
-          {state === "done" ? text.again : text.start}
+      )}
+      {!busy && visit.playable && (
+        <button type="button" disabled={!saved} onClick={() => void start()}>
+          {!saved || saved.state === "none" ? text.start : text.again}
         </button>
       )}
 
-      {work.state === "done" && (
+      {saved?.state === "ready" && (
         <>
+          {(busy || state === "failed") && <p>{text.earlier}</p>}
           <p className="notice">{text.warning}</p>
-          <Entries entries={work.entries} gap={text.gap} />
+          <p className="secondary">{text.chosenLanguage(text.languages[saved.language])}</p>
+          {!hasSpeech && <p>{text.noSpeech}</p>}
+          <Entries entries={saved.entries} gap={text.gap} />
         </>
       )}
     </section>

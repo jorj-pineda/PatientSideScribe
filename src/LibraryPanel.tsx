@@ -342,13 +342,11 @@ function OpenVisit({
       )}
 
       {visit.playable ? (
-        <>
-          <VisitPlayer language={language} visit={visit} onError={onSessionError} />
-          <TranscriptPanel language={language} visitId={visit.id} onSessionError={onSessionError} />
-        </>
+        <VisitPlayer language={language} visit={visit} onError={onSessionError} />
       ) : (
         <p className="message error">{text.notPlayable}</p>
       )}
+      <TranscriptPanel language={language} visit={visit} onSessionError={onSessionError} />
 
       <div className="actions">
         <button type="button" onClick={onLock}>
