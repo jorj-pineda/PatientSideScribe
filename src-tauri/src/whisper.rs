@@ -190,6 +190,7 @@ mod tests {
         let model = data.join("models/ggml-large-v3-turbo.bin");
         fs::copy(path("PSS_TURBO_MODEL"), model).unwrap();
 
+        LIBRARY.install(home);
         for (name, clips) in [(ID, [&english, &spanish]), (OTHER_ID, [&spanish, &english])] {
             let writer = Writer::for_library(home, name, &LIBRARY.identity.to_public());
             writer.write(&audio_file(1), &padded(1, clips[0]));
@@ -200,7 +201,6 @@ mod tests {
 
         let models = ModelStore::pinned().unwrap();
         let library = Library::new(NoSpeaker);
-        LIBRARY.install(home);
         let unlock = || {
             library
                 .unlock(home, LIBRARY_PASSPHRASE.into(), || false)

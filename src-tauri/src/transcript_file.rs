@@ -1,6 +1,6 @@
 //! What `transcript.age` holds: the model's own words with their times, the gaps
-//! between them, and how they were made. The format is provisional until the
-//! library has one key.
+//! between them, and how they were made. The format can still change before
+//! version 0.1.
 
 use serde::{Deserialize, Serialize};
 
