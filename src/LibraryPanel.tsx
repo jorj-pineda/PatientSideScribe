@@ -12,6 +12,7 @@ import {
   type VisitDetails,
 } from "./library";
 import { PassphraseField, takeSecrets } from "./PassphraseField";
+import { TranscriptPanel } from "./TranscriptPanel";
 import { clockMs } from "./visit";
 import { VisitPlayer } from "./VisitPlayer";
 
@@ -185,7 +186,7 @@ export function LibraryPanel({ language }: { language: Language }) {
                   void lock({ status: "none" }, { kind: "success", key: "locked" })
                 }
                 onDelete={() => void remove(visit.id)}
-                onPlaybackError={(error) => {
+                onSessionError={(error) => {
                   if (selection.status === "open") closeIfStillSelected(selection, error);
                 }}
               />
@@ -213,7 +214,7 @@ function VisitRow({
   onUnlock,
   onLock,
   onDelete,
-  onPlaybackError,
+  onSessionError,
 }: {
   busy: boolean;
   language: Language;
@@ -224,7 +225,7 @@ function VisitRow({
   onUnlock: (passphrase: string) => void;
   onLock: () => void;
   onDelete: () => void;
-  onPlaybackError: (error: unknown) => void;
+  onSessionError: (error: unknown) => void;
 }) {
   const text = messages[language].library;
   const titleId = useId();
@@ -245,7 +246,7 @@ function VisitRow({
           visit={selection.visit}
           onDelete={onDelete}
           onLock={onLock}
-          onPlaybackError={onPlaybackError}
+          onSessionError={onSessionError}
         />
       ) : (
         <div>
@@ -302,13 +303,13 @@ function OpenVisit({
   visit,
   onDelete,
   onLock,
-  onPlaybackError,
+  onSessionError,
 }: {
   language: Language;
   visit: VisitDetails;
   onDelete: () => void;
   onLock: () => void;
-  onPlaybackError: (error: unknown) => void;
+  onSessionError: (error: unknown) => void;
 }) {
   const text = messages[language].library;
   const recordingText = messages[language].recording;
@@ -341,7 +342,10 @@ function OpenVisit({
       )}
 
       {visit.playable ? (
-        <VisitPlayer language={language} visit={visit} onError={onPlaybackError} />
+        <>
+          <VisitPlayer language={language} visit={visit} onError={onSessionError} />
+          <TranscriptPanel language={language} visitId={visit.id} onSessionError={onSessionError} />
+        </>
       ) : (
         <p className="message error">{text.notPlayable}</p>
       )}

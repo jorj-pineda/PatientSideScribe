@@ -3,6 +3,7 @@ import { chromium } from "playwright";
 import { createServer } from "vite";
 import { checkModelSetup } from "./model-setup.mjs";
 import { checkRecordingConsent } from "./recording-consent.mjs";
+import { checkTranscription } from "./transcription.mjs";
 
 const server = await createServer({ server: { port: 0, hmr: false } });
 let browser;
@@ -30,6 +31,10 @@ try {
   modelPage.setDefaultTimeout(15_000);
   modelPage.on("pageerror", error => errors.push(error));
   await checkModelSetup(modelPage);
+  const transcriptPage = await browser.newPage({ baseURL: server.resolvedUrls.local[0] });
+  transcriptPage.setDefaultTimeout(15_000);
+  transcriptPage.on("pageerror", error => errors.push(error));
+  await checkTranscription(transcriptPage);
   assert.equal(errors.length, 0);
 } finally {
   await Promise.all([browser?.close(), server.close()]);
