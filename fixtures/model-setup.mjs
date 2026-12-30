@@ -70,6 +70,9 @@ export async function checkModelSetup(page) {
             ? { phase: window.phase, reason: "noMicrophone", saved: null }
             : { phase: window.phase };
         }
+        if (command === "library_status") {
+          return { keyState: "ready", unlocked: false, transcription: null };
+        }
         if (command === "list_visits") return { visits: [], skipped: 0 };
         if (command === "has_sample_copy") return false;
         if (command === "has_model") {
@@ -202,8 +205,5 @@ async function startRecording(page) {
   await page.locator("button.record").first().click();
   const dialog = page.locator("dialog[open]");
   await dialog.locator('input[type="checkbox"]').check();
-  for (const field of await dialog.locator("input:not([type=checkbox])").all()) {
-    await field.fill("synthetic visit only");
-  }
   await dialog.locator("button[type=submit]").click();
 }

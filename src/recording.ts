@@ -4,7 +4,7 @@ import { consentPromptVersion } from "./i18n";
 /** Matches `StartError` and `ConsentError` in `src-tauri/src`. */
 const startErrors = [
   "alreadyRecording",
-  "passphraseTooShort",
+  "libraryNotReady",
   "notPending",
   "notAcknowledged",
   "unavailable",
@@ -81,11 +81,8 @@ export async function beginConsent(): Promise<ConsentPrompt> {
 export const cancelConsent = ({ attemptId }: ConsentPrompt) =>
   invoke<void>("cancel_recording_consent", { attemptId });
 
-export const startRecording = (
-  prompt: ConsentPrompt,
-  acknowledged: boolean,
-  passphrase: string,
-) => invoke<void>("start_recording", { confirmation: { ...prompt, acknowledged }, passphrase });
+export const startRecording = (prompt: ConsentPrompt, acknowledged: boolean) =>
+  invoke<void>("start_recording", { confirmation: { ...prompt, acknowledged } });
 
 export const stopRecording = () => invoke<void>("stop_recording");
 

@@ -11,8 +11,6 @@ const cases = [
     declined: "You chose not to record. Nothing was recorded or saved.",
     start: "Start recording",
     starting: "Starting…",
-    passphrase: "New passphrase",
-    repeat: "Repeat the passphrase",
   },
   {
     language: "Español",
@@ -24,8 +22,6 @@ const cases = [
     declined: "Eligió no grabar. No se grabó ni se guardó nada.",
     start: "Iniciar grabación",
     starting: "Iniciando…",
-    passphrase: "Nueva frase de contraseña",
-    repeat: "Repita la frase de contraseña",
   },
 ];
 
@@ -37,6 +33,9 @@ export async function checkRecordingConsent(page) {
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
         if (command === "recording_status") return { phase };
+        if (command === "library_status") {
+          return { keyState: "ready", unlocked: false, transcription: null };
+        }
         if (command === "list_visits") return { visits: [], skipped: 0 };
         if (command === "has_sample_copy" || command === "has_model") return false;
         if (command === "begin_recording_consent") {
@@ -56,7 +55,6 @@ export async function checkRecordingConsent(page) {
     const dialog = page.getByRole("dialog", { name: labels.title });
     const consent = dialog.getByRole("checkbox", { name: labels.acknowledge });
     const start = dialog.getByRole("button", { name: labels.start });
-    const passphrase = "synthetic visit only";
     const expected = [];
 
     async function openAndConfirm() {
@@ -64,11 +62,10 @@ export async function checkRecordingConsent(page) {
       await dialog.getByText(labels.ask).waitFor();
       expected.push("begin_recording_consent");
       assert.equal(await consent.isChecked(), false);
-      await dialog.getByLabel(labels.passphrase).fill(passphrase);
-      const repeat = dialog.getByLabel(labels.repeat);
-      await repeat.fill(passphrase);
+      // The patient types nothing secret at the appointment.
+      assert.equal(await dialog.locator("input:not([type=checkbox])").count(), 0);
       assert.equal(await start.isDisabled(), true);
-      await repeat.press("Enter");
+      await consent.press("Enter");
       assert.deepEqual(await page.evaluate(() => window.calls), expected);
 
       await consent.check();
@@ -94,7 +91,6 @@ export async function checkRecordingConsent(page) {
     await page.getByRole("heading", { name: labels.starting }).waitFor();
     expected.push(["start_recording", {
       confirmation: { attemptId: "3", promptVersion: "recording-1", acknowledged: true },
-      passphrase,
     }]);
     assert.deepEqual(await page.evaluate(() => window.calls), expected);
     console.log(`Recording consent passed (${labels.language})`);
