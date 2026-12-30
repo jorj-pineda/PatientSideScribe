@@ -14,6 +14,11 @@ mod recording_indicator;
 mod sample_copy;
 mod saved_visits;
 mod speaker;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "transcription will be the first caller")
+)]
+mod speech_audio;
 mod visit_folder;
 
 use std::path::{Path, PathBuf};
