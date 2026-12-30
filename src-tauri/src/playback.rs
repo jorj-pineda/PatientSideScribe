@@ -8,7 +8,7 @@ use std::{
     any::Any,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex, OnceLock, PoisonError,
+        Arc, Mutex, OnceLock, PoisonError, Weak,
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -316,6 +316,12 @@ impl Player {
             },
             State::OutputLost => Playback::OutputLost { position_ms },
         }
+    }
+
+    /// For reading audio alongside playback. Hold a strong reference only for one
+    /// read at a time, because `into_visit` waits for it.
+    pub fn visit(&self) -> Weak<UnlockedVisit> {
+        Arc::downgrade(&self.visit)
     }
 
     /// Stops playback and returns the visit. No one else can read it afterward.

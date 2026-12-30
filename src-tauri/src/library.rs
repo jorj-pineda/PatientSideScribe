@@ -16,6 +16,7 @@ use age::secrecy::SecretString;
 use crate::{
     playback::{Playback, Player, Speaker},
     saved_visits::{LibraryError, UnlockedVisit, VisitDetails, VisitId},
+    transcription::{Job, Status, TranscriptionError},
 };
 
 const IDLE_LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -66,6 +67,8 @@ struct State {
 
 struct Session {
     player: Player,
+    /// Ends with the session, along with any text it produced.
+    transcription: Option<Job>,
     last_active: Moment,
     last_position_samples: u64,
     _watchdog_keepalive: Sender<()>,
@@ -79,10 +82,12 @@ impl Session {
 }
 
 impl State {
-    /// Silences playback before it returns.
+    /// Silences playback and cancels transcription before it returns. The model
+    /// can still be finishing its last step, but without the key or the visit.
     fn lock(&mut self) -> Option<UnlockedVisit> {
         self.generation += 1;
         let session = self.session.take()?;
+        drop(session.transcription);
         Some(session.player.into_visit())
     }
 
@@ -185,6 +190,7 @@ impl Library {
         let details = visit.details().clone();
         state.session = Some(Session {
             player: Player::new(visit),
+            transcription: None,
             last_active: (self.shared.clock)(),
             last_position_samples: 0,
             _watchdog_keepalive: spawn_auto_lock(Arc::downgrade(&self.shared))?,
@@ -228,6 +234,34 @@ impl Library {
             .status())
     }
 
+    /// Replaces any earlier transcript. `start` must return at once, because it
+    /// runs while the library is held.
+    pub fn transcribe(
+        &self,
+        id: &VisitId,
+        start: impl FnOnce(Weak<UnlockedVisit>) -> Result<Job, TranscriptionError>,
+    ) -> Result<(), TranscriptionError> {
+        let mut state = self.shared.state_after_expiry();
+        let session = state.session(id).map_err(|_| TranscriptionError::Locked)?;
+        session.transcription = Some(start(session.player.visit())?);
+        session.touch((self.shared.clock)());
+        Ok(())
+    }
+
+    /// `None` if nothing was started since the visit was unlocked.
+    pub fn transcription(&self, id: &VisitId) -> Result<Option<Status>, LibraryError> {
+        let mut state = self.shared.state_after_expiry();
+        Ok(state.session(id)?.transcription.as_ref().map(Job::status))
+    }
+
+    pub fn cancel_transcription(&self, id: &VisitId) -> Result<(), LibraryError> {
+        let mut state = self.shared.state_after_expiry();
+        let session = state.session(id)?;
+        session.transcription = None;
+        session.touch((self.shared.clock)());
+        Ok(())
+    }
+
     /// Deletes the unlocked visit. It ends up locked even if that fails.
     pub fn delete(&self, id: &VisitId) -> Result<(), LibraryError> {
         let mut state = self.shared.state_after_expiry();
@@ -251,8 +285,10 @@ mod tests {
 
     use super::*;
     use crate::{
+        models::{ModelError, ModelStore},
         playback::{OutputStream, Source},
         saved_visits::{synthetic::*, LibraryError},
+        transcription::{Entry, Heard, Recognizer, SpokenLanguage},
         visit_folder::audio_file,
     };
 
@@ -783,5 +819,207 @@ mod tests {
             );
         }
         assert_eq!(rig.status(), Ok(Playback::Playing { position_ms: 100 }));
+    }
+
+    /// Stands in for Whisper. With a gate, it waits there as a long step would,
+    /// without noticing that it was stopped.
+    struct FakeModel {
+        gate: Option<mpsc::Receiver<()>>,
+        reached: Sender<()>,
+    }
+
+    impl Recognizer for FakeModel {
+        fn recognize(
+            &mut self,
+            samples: &[f32],
+            language: SpokenLanguage,
+        ) -> Result<Vec<Heard>, TranscriptionError> {
+            assert_eq!(language, SpokenLanguage::Spanish);
+            let _ = self.reached.send(());
+            if let Some(gate) = &self.gate {
+                gate.recv().unwrap();
+            }
+            Ok(vec![Heard {
+                start: 100,
+                end: 9999,
+                text: format!(" {} samples", samples.len()),
+            }])
+        }
+    }
+
+    /// Opens the gate when dropped, so a failed test cannot leave it waiting.
+    struct Running {
+        gate: Sender<()>,
+        reached: mpsc::Receiver<()>,
+    }
+
+    impl Rig {
+        fn transcribe(
+            &self,
+            models: &ModelStore,
+            gate: Option<mpsc::Receiver<()>>,
+        ) -> Result<mpsc::Receiver<()>, TranscriptionError> {
+            let task = models.begin(|| false)?;
+            let (reached, waiting) = mpsc::channel();
+            self.library.transcribe(&id(ID), |visit| {
+                Job::start(visit, task, SpokenLanguage::Spanish, move |_| {
+                    Ok(FakeModel { gate, reached })
+                })
+            })?;
+            Ok(waiting)
+        }
+
+        /// Returns once the model is in the middle of a step.
+        fn transcribing(&self, models: &ModelStore) -> Running {
+            let (gate, receiver) = mpsc::channel();
+            let reached = self.transcribe(models, Some(receiver)).unwrap();
+            reached.recv().unwrap();
+            Running { gate, reached }
+        }
+
+        fn result(&self) -> Status {
+            let start = Instant::now();
+            loop {
+                match self.library.transcription(&id(ID)).unwrap().unwrap() {
+                    Status::Loading | Status::Transcribing { .. } => {}
+                    ended => return ended,
+                }
+                assert!(start.elapsed() < Duration::from_secs(30));
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    impl Running {
+        /// Lets the step end and waits for the thread to let go of the model.
+        fn finish(self, models: &ModelStore) {
+            let _ = self.gate.send(());
+            drop(self.gate);
+            models.wait_until_idle();
+            assert!(self.reached.try_recv().is_err(), "it started another step");
+        }
+    }
+
+    fn models() -> ModelStore {
+        ModelStore::pinned().unwrap()
+    }
+
+    fn heard(start_ms: u64, end_ms: u64, samples: usize) -> Entry {
+        Entry::Speech {
+            start_ms,
+            end_ms,
+            text: format!(" {samples} samples"),
+        }
+    }
+
+    #[test]
+    fn transcribes_around_a_damaged_part_at_the_times_playback_uses() {
+        let (rig, models) = (Rig::new(), models());
+        damage(&rig.folder.join(audio_file(2)));
+        rig.unlock(ID).unwrap();
+        assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
+        rig.library.play(&id(ID)).unwrap();
+        rig.transcribe(&models, None).unwrap();
+        let entries = vec![
+            heard(1000, 5000, 80_000),
+            Entry::Gap {
+                start_ms: 5000,
+                end_ms: 10_000,
+            },
+            heard(11_000, 12_000, 32_000),
+        ];
+        assert_eq!(rig.result(), Status::Done { entries });
+        // The model is free again, and playback was not disturbed.
+        assert!(models.begin(|| false).is_ok());
+        assert_eq!(rig.pull(5000), speech(5000));
+    }
+
+    #[test]
+    fn locking_mid_step_returns_at_once_and_a_late_result_never_shows() {
+        let (rig, models) = (Rig::unlocked(), models());
+        let running = rig.transcribing(&models);
+        rig.library.lock();
+        assert_eq!(
+            rig.library.transcription(&id(ID)),
+            Err(LibraryError::Locked)
+        );
+        // The same visit opens again while the old step still runs.
+        rig.unlock(ID).unwrap();
+        assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
+        let second = rig.transcribe(&models, None).map(drop);
+        assert_eq!(second, Err(ModelError::Busy.into()));
+        running.finish(&models);
+        assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
+
+        rig.transcribe(&models, None).unwrap();
+        let entries = vec![heard(1000, 12_000, 192_000)];
+        assert_eq!(rig.result(), Status::Done { entries });
+        rig.library.lock();
+        rig.unlock(ID).unwrap();
+        assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
+    }
+
+    #[test]
+    fn deleting_mid_step_removes_the_visit() {
+        let (rig, models) = (Rig::unlocked(), models());
+        let running = rig.transcribing(&models);
+        rig.library.delete(&id(ID)).unwrap();
+        assert!(!rig.folder.exists());
+        running.finish(&models);
+    }
+
+    #[test]
+    fn canceling_keeps_the_visit_open_and_forgets_the_text() {
+        let (rig, models) = (Rig::unlocked(), models());
+        let running = rig.transcribing(&models);
+        rig.library.cancel_transcription(&id(ID)).unwrap();
+        running.finish(&models);
+        assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
+        assert!(rig.status().is_ok());
+    }
+
+    #[test]
+    fn transcribing_does_not_put_off_the_idle_lock() {
+        let (rig, models) = (Rig::unlocked(), models());
+        rig.clock.advance(4 * MINUTE);
+        let running = rig.transcribing(&models);
+        // Starting it was a use of the controls. Asking about it is not.
+        rig.clock.advance(4 * MINUTE);
+        assert!(rig.library.transcription(&id(ID)).is_ok());
+        rig.clock.advance(MINUTE);
+        assert_eq!(
+            rig.library.transcription(&id(ID)),
+            Err(LibraryError::Locked)
+        );
+        running.finish(&models);
+    }
+
+    #[test]
+    fn stopping_the_model_for_a_recording_ends_with_that_reason() {
+        let (rig, models) = (Rig::unlocked(), models());
+        let running = rig.transcribing(&models);
+        models.interrupt(ModelError::Recording);
+        running.finish(&models);
+        let error = ModelError::Recording.into();
+        assert_eq!(rig.result(), Status::Failed { error });
+    }
+
+    #[test]
+    fn a_locked_visit_cannot_be_transcribed_and_frees_the_model() {
+        let (rig, models) = (Rig::new(), models());
+        let refused = rig.transcribe(&models, None).map(drop);
+        assert_eq!(refused, Err(TranscriptionError::Locked));
+        assert!(models.begin(|| false).is_ok());
+    }
+
+    #[test]
+    fn a_crash_in_the_model_is_reported_and_frees_it() {
+        let (rig, models) = (Rig::unlocked(), models());
+        // Dropping the gate makes the fake panic.
+        rig.transcribe(&models, Some(mpsc::channel().1)).unwrap();
+        let error = TranscriptionError::Failed;
+        assert_eq!(rig.result(), Status::Failed { error });
+        assert!(models.begin(|| false).is_ok());
+        assert!(rig.status().is_ok());
     }
 }

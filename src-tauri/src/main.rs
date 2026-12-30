@@ -14,12 +14,10 @@ mod recording_indicator;
 mod sample_copy;
 mod saved_visits;
 mod speaker;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "transcription will be the first caller")
-)]
 mod speech_audio;
+mod transcription;
 mod visit_folder;
+mod whisper;
 
 use std::{
     io,
@@ -40,6 +38,8 @@ use tauri::{
     webview::{PageLoadEvent, PermissionResponse},
     AppHandle, Manager, RunEvent, Runtime, State, WebviewWindow, WindowEvent,
 };
+use transcription::{Job, SpokenLanguage, TranscriptionError};
+use whisper::Whisper;
 
 fn main() -> tauri::Result<()> {
     let builder = tauri::Builder::default()
@@ -85,6 +85,9 @@ fn main() -> tauri::Result<()> {
             pause_visit,
             seek_visit,
             playback_status,
+            start_transcription,
+            transcription_status,
+            cancel_transcription,
             has_sample_copy,
             save_sample_copy,
             reopen_sample_copy,
@@ -229,6 +232,41 @@ fn playback_status(
     visit_id: VisitId,
 ) -> Result<Playback, LibraryError> {
     library.status(&visit_id)
+}
+
+#[tauri::command(async)]
+fn start_transcription(
+    app: AppHandle,
+    recorder: State<'_, Recorder>,
+    library: State<'_, Library>,
+    models: State<'_, ModelStore>,
+    visit_id: VisitId,
+    language: SpokenLanguage,
+) -> Result<(), TranscriptionError> {
+    let data = model_data(&app)?;
+    let task = models.begin(|| recorder.is_active())?;
+    // A recording that starts from here on locks the library.
+    library.transcribe(&visit_id, |visit| {
+        Job::start(visit, task, language, move |task| {
+            Whisper::load(task, &data)
+        })
+    })
+}
+
+#[tauri::command(async)]
+fn transcription_status(
+    library: State<'_, Library>,
+    visit_id: VisitId,
+) -> Result<Option<transcription::Status>, LibraryError> {
+    library.transcription(&visit_id)
+}
+
+#[tauri::command(async)]
+fn cancel_transcription(
+    library: State<'_, Library>,
+    visit_id: VisitId,
+) -> Result<(), LibraryError> {
+    library.cancel_transcription(&visit_id)
 }
 
 #[tauri::command]

@@ -120,6 +120,19 @@ enum Contents {
 /// Why a task has to stop. Only the first reason counts.
 type Stop = OnceLock<ModelError>;
 
+/// Stops one task and no later one, unlike `ModelStore::interrupt`.
+pub struct Stopper(Arc<Stop>);
+
+impl Stopper {
+    pub fn stop(&self, reason: ModelError) {
+        let _ = self.0.set(reason);
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.0.get().is_some()
+    }
+}
+
 #[derive(Default)]
 struct Slot {
     running: Mutex<Option<Arc<Stop>>>,
@@ -305,6 +318,14 @@ impl Task {
         }
     }
 
+    pub fn model_bytes(&self) -> u64 {
+        self.spec.bytes
+    }
+
+    pub fn stopper(&self) -> Stopper {
+        Stopper(self.stop.clone())
+    }
+
     /// Stops as soon as the input is longer than the pinned model.
     fn copy(
         &self,
@@ -339,7 +360,7 @@ impl Task {
         })
     }
 
-    fn keep_going(&self) -> Result<(), ModelError> {
+    pub fn keep_going(&self) -> Result<(), ModelError> {
         self.stop.get().map_or(Ok(()), |reason| Err(*reason))
     }
 }
