@@ -7,7 +7,8 @@ task and replay the moment it came up.
 **Status: early development, before version 0.1.** The desktop app can record a visit in
 English or Spanish after you confirm that everyone agreed. It saves the audio in
 an encrypted folder. You can list, play, and delete those recordings in the app.
-It does not transcribe yet. It also shows one fictional visit. Recording and
+It does not transcribe yet, but you can add the
+[model](#add-the-transcription-model) it will use. It also shows one fictional visit. Recording and
 playback have been tested only with synthetic audio, so do not rely on the app for
 a real appointment.
 Version 0.1 will support macOS and Windows. Android and iPhone will come later
@@ -30,7 +31,7 @@ On Windows, install [LLVM](https://github.com/llvm/llvm-project/releases) too.
 If the build cannot find `libclang`, set `LIBCLANG_PATH` to LLVM's `bin` folder.
 The app does not use whisper.cpp yet.
 
-To check playback, install the headless Chromium browser with
+To check playback, consent, and model setup in a browser, install the headless Chromium browser with
 `npx playwright install chromium --only-shell` after `npm ci`.
 Run `npm run test:playback`. The test starts its own local server.
 
@@ -179,6 +180,34 @@ unreadable, so keep the folder together if you move it.
   is built for the Windows system tray but has not run on Windows. Windows
   may keep it in the overflow area and does not tell the app if adding it fails.
   Linux has no such icon. You can always stop from the app window.
+
+## Add the transcription model
+
+The app cannot transcribe yet. You can already add the model it will use,
+Whisper Large-v3 Turbo.
+
+1. Download [ggml-large-v3-turbo.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin) (1.6 GB)
+   in your browser. The app never downloads it. After this step you can work offline.
+2. Under **Transcription model**, select **Import model…** and choose the file.
+   The app copies it and compares its size and SHA-256 with
+   [the pinned catalog](models/whisper.json). It refuses any other file.
+3. You can delete the file you downloaded. The app uses its own copy.
+
+**Check model** reads the whole saved file again. The app does not assume that a file
+is right because it is there. **Replace model…** keeps the saved file until the
+new one passes the same check. If you cancel or the import fails, the saved file and the file
+you chose stay as they were. Starting a recording stops an import or a check.
+
+The app keeps its copy in this folder, separate from your visits:
+
+| Computer | Folder |
+|---|---|
+| Mac | `~/Library/Application Support/io.github.jorj-pineda.patientsidescribe/models` |
+| Windows | `%LOCALAPPDATA%\io.github.jorj-pineda.patientsidescribe\models` |
+
+To remove the model, quit the app and delete that folder. This does not affect recordings.
+Backup software may copy the model. If the app crashes during an import,
+a file named `import-….part` can stay there until the next import.
 
 ## Try the encrypted sample copy
 
