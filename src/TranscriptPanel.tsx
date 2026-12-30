@@ -23,10 +23,12 @@ type Work = TranscriptionStatus | { state: "idle" | "starting" | "canceling" };
 export function TranscriptPanel({
   language,
   visit,
+  onPlayFrom,
   onSessionError,
 }: {
   language: Language;
   visit: VisitDetails;
+  onPlayFrom: (positionMs: number) => void;
   onSessionError: (error: unknown) => void;
 }) {
   const text = messages[language].transcription;
@@ -194,7 +196,13 @@ export function TranscriptPanel({
           <p className="notice">{text.warning}</p>
           <p className="secondary">{text.chosenLanguage(text.languages[saved.language])}</p>
           {!hasSpeech && <p>{text.noSpeech}</p>}
-          <Entries entries={saved.entries} gap={text.gap} />
+          {visit.playable && hasSpeech && <p className="secondary">{text.playHint}</p>}
+          <Entries
+            entries={saved.entries}
+            playableMs={visit.playable ? visit.durationMs : 0}
+            text={text}
+            onPlayFrom={onPlayFrom}
+          />
         </>
       )}
     </section>
@@ -203,26 +211,49 @@ export function TranscriptPanel({
 
 function Entries({
   entries,
-  gap,
+  playableMs,
+  text,
+  onPlayFrom,
 }: {
   entries: TranscriptEntry[];
-  gap: (from: string, until: string) => string;
+  /** A line that starts here or later has no audio to play. */
+  playableMs: number;
+  text: (typeof messages)[Language]["transcription"];
+  onPlayFrom: (positionMs: number) => void;
 }) {
   return (
     <ol className="transcript timed">
       {entries.map((entry, index) => {
         const [from, until] = [clockMs(entry.startMs), clockMs(entry.endMs)];
+        const time = `${from}–${until}`;
+        if (entry.kind === "gap" || entry.startMs >= playableMs) {
+          return (
+            <li key={index}>
+              <span className="time">{time}</span>
+              {entry.kind === "gap" ? (
+                <p className="message error">{text.gap(from, until)}</p>
+              ) : (
+                // The model's words, in a language the app does not know for sure.
+                <p lang="">{entry.text}</p>
+              )}
+            </li>
+          );
+        }
+        const play = () => onPlayFrom(entry.startMs);
         return (
-          <li key={index}>
-            <span className="time">
-              {from}–{until}
-            </span>
-            {entry.kind === "gap" ? (
-              <p className="message error">{gap(from, until)}</p>
-            ) : (
-              // The model's words, in a language the app does not know for sure.
-              <p lang="">{entry.text}</p>
-            )}
+          <li key={index} className="playable">
+            <button type="button" className="time" aria-label={text.playLine(time)} onClick={play}>
+              <span aria-hidden="true">▶</span> {time}
+            </button>
+            <p
+              lang=""
+              onClick={() => {
+                // Dragging over the text selects it for copying.
+                if (window.getSelection()?.isCollapsed !== false) play();
+              }}
+            >
+              {entry.text}
+            </p>
           </li>
         );
       })}

@@ -8,6 +8,8 @@ const cases = [
     lock: "Lock recording",
     region: "Transcript of this recording",
     about: "The app encrypts the transcript and saves it with this recording.",
+    playLine: "Play 1:02:03–1:02:05",
+    playFirst: "Play 0:00–0:04",
     chosen: "Language chosen for this transcript: Detect English or Spanish",
     earlier: "This is the saved transcript.",
     unreadable: "The app cannot read the saved transcript.",
@@ -39,6 +41,8 @@ const cases = [
     lock: "Bloquear la grabación",
     region: "Transcripción de la grabación",
     about: "La transcripción se guarda cifrada junto con la grabación.",
+    playLine: "Reproducir 1:02:03–1:02:05",
+    playFirst: "Reproducir 0:00–0:04",
     chosen: "Idioma elegido para esta transcripción: Detectar inglés o español",
     earlier: "Esta es la transcripción guardada.",
     unreadable: "No se puede leer la transcripción guardada.",
@@ -70,6 +74,8 @@ const entries = [
   { kind: "speech", startMs: 0, endMs: 4200, text: " Take 50 mg, <b>not</b> 15 mg." },
   { kind: "gap", startMs: 5000, endMs: 10_000 },
   { kind: "speech", startMs: 3_723_000, endMs: 3_725_900, text: " No deje de tomarla." },
+  // In the padding after the last audio, where there is nothing to play.
+  { kind: "speech", startMs: 3_730_000, endMs: 3_730_000, text: " Gracias." },
 ];
 
 /** Set TRANSCRIPT_SCREENSHOTS to a folder to keep pictures of the panel. */
@@ -84,6 +90,8 @@ export async function checkTranscription(page) {
     window.playable = true;
     window.lateCancel = false;
     window.transcriptCalls = [];
+    window.playback = { state: "paused", positionMs: 0 };
+    window.moves = [];
     const visit = { id, fileDateUnixMs: 1_900_000_000_000, audioFiles: 3 };
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
@@ -112,7 +120,15 @@ export async function checkTranscription(page) {
           return;
         }
         if (!window.open) throw "locked";
-        if (command === "playback_status") return { state: "paused", positionMs: 0 };
+        if (command === "playback_status") return window.playback;
+        if (command === "seek_visit") {
+          window.moves.push(args.positionMs);
+          return (window.playback = { ...window.playback, positionMs: args.positionMs });
+        }
+        if (command === "play_visit") {
+          window.moves.push("play");
+          return (window.playback = { ...window.playback, state: "playing" });
+        }
         if (command === "transcription_status") return window.job;
         if (command === "saved_transcript") {
           // Holds the answer until the test lets it go.
@@ -198,27 +214,51 @@ export async function checkTranscription(page) {
     await panel.getByText(labels.warning, { exact: true }).waitFor();
     await panel.getByText(labels.chosen).waitFor();
     const rows = panel.getByRole("listitem");
-    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.count(), entries.length);
     const row = index => rows.nth(index).innerText();
     assert.match(await row(0), /0:00–0:04\s+Take 50 mg, <b>not<\/b> 15 mg\./);
     assert.match(await row(1), /0:05–0:10/);
     assert.ok((await row(1)).includes(labels.gap));
     assert.match(await row(2), /1:02:03–1:02:05\s+No deje de tomarla\./);
+
+    // Only lines with audio can be selected. They seek first and then play.
+    const moves = count =>
+      page
+        .waitForFunction(n => window.moves.length >= n, count)
+        .then(() => page.evaluate(() => window.moves.splice(0)));
+    assert.equal(await rows.getByRole("button").count(), 2);
+    for (const index of [1, 3]) await rows.nth(index).getByRole("paragraph").click();
+    await panel.getByRole("button", { name: labels.playLine, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await moves(2), [3_723_000, "play"]);
+    await rows.nth(0).getByRole("paragraph").click();
+    assert.deepEqual(await moves(2), [0, "play"]);
+    await panel.getByRole("button", { name: labels.playFirst, exact: true }).click();
+    assert.deepEqual(await moves(2), [0, "play"]);
+    // Selecting text to copy it does not play.
+    const words = await rows.nth(2).getByRole("paragraph").boundingBox();
+    await page.mouse.move(words.x + 2, words.y + words.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(words.x + 90, words.y + words.height / 2, { steps: 4 });
+    await page.mouse.up();
+    assert.ok(await page.evaluate(() => String(getSelection()).length > 0));
+    await page.evaluate(() => getSelection().removeAllRanges());
+    assert.deepEqual(await moves(0), []);
     await picture("done");
 
     // The saved text stays, with its warning, until a new one replaces it.
     await button("again").click();
     await seesStatus(labels.loading);
     await panel.getByText(labels.earlier).waitFor();
-    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.count(), entries.length);
     await panel.getByText(labels.warning, { exact: true }).waitFor();
     await report({ state: "failed", error: "notSaved" });
     await seesStatus(labels.notSaved);
-    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.count(), entries.length);
     await button("again").click();
     await button("cancel").click();
     await seesStatus(labels.canceled);
-    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.count(), entries.length);
 
     // Rust had already saved it when the patient canceled.
     await button("again").click();
@@ -278,6 +318,7 @@ export async function checkTranscription(page) {
     await page.getByText(labels.notPlayable).waitFor();
     await line.waitFor();
     assert.equal(await panel.getByRole("button").count(), 0);
+    await page.evaluate(() => (window.playable = true));
     await page.getByRole("button", { name: labels.lock }).click();
     await panel.waitFor({ state: "detached" });
     await page.evaluate(() => (window.transcriptCalls = []));
