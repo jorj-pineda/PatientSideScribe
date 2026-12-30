@@ -193,14 +193,38 @@ pub fn need_a_library(home: &Path, held: &Held) -> Result<bool, LibraryError> {
         let entry = entry?;
         let path = entry.path();
         let id = visit_id(entry.file_name());
-        if id.is_none() && fs::symlink_metadata(path.join(KEY_FILE)).is_err() {
+        if !entry.file_type()?.is_dir() {
+            if id.is_some() {
+                return Ok(true);
+            }
             continue;
         }
-        let known = held.iter().find(|(held, _)| Some(held) == id.as_ref());
-        let key = match known {
-            Some((_, key)) => *key,
-            None if entry.file_type()?.is_dir() => visit_key(&path)?,
-            None => VisitKey::Unknown,
+        if id.is_none() {
+            // Even a partial restore without key.age can contain visit data.
+            let mut found = false;
+            for file in fs::read_dir(&path)? {
+                if file?
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name != FINDER_FILE && is_ours(name))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                continue;
+            }
+        }
+        // A restored folder can reuse an open visit's ID. Prefer its current
+        // key unless Windows prevents reading our own locked file.
+        let key = match visit_key(&path) {
+            Err(LibraryError::InUse) => held
+                .iter()
+                .find(|(held, _)| Some(held) == id.as_ref())
+                .map(|(_, key)| *key)
+                .ok_or(LibraryError::InUse)?,
+            result => result?,
         };
         if key != VisitKey::Passphrase {
             return Ok(true);
@@ -1016,6 +1040,14 @@ mod tests {
                 assert_eq!(opened, Some(LibraryError::Unreadable), "{version}");
             }
         }
+    }
+
+    #[test]
+    fn setup_checks_the_restored_key_even_when_the_id_is_still_open() {
+        let home = tempdir().unwrap();
+        save_with(home.path(), ID, &LIBRARY.identity.to_public());
+        let held = [(id(ID), VisitKey::Passphrase)];
+        assert!(need_a_library(home.path(), &held).unwrap());
     }
 
     #[test]

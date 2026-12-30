@@ -767,7 +767,7 @@ mod tests {
         assert_eq!(state_of(home), KeyState::None);
 
         let other = visits.join(OTHER_ID);
-        let spoil: [&dyn Fn(); 6] = [
+        let spoil: [&dyn Fn(); 7] = [
             &|| drop(save_with(home, OTHER_ID, &LIBRARY.files.public)),
             &|| fs::create_dir(&other).unwrap(),
             &|| {
@@ -779,6 +779,11 @@ mod tests {
                 fs::write(other.join(KEY_FILE), "age-encryption.org/v2\n").unwrap();
             },
             &|| fs::write(&other, "not a folder").unwrap(),
+            &|| {
+                save_with(home, OTHER_ID, &LIBRARY.files.public);
+                fs::remove_file(other.join(KEY_FILE)).unwrap();
+                fs::rename(&other, visits.join("my visit")).unwrap();
+            },
             &|| {
                 save_with(home, OTHER_ID, &LIBRARY.files.public);
                 fs::rename(&other, visits.join("my visit")).unwrap();
