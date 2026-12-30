@@ -82,9 +82,8 @@ impl State {
     /// Silences playback before it returns.
     fn lock(&mut self) -> Option<UnlockedVisit> {
         self.generation += 1;
-        self.session
-            .take()
-            .and_then(|session| session.player.into_visit())
+        let session = self.session.take()?;
+        Some(session.player.into_visit())
     }
 
     fn check_idle_time(&mut self, now: Moment) {

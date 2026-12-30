@@ -4,7 +4,7 @@
 //! count 16 kHz samples from the start of the visit, so they stay aligned with
 //! playback after a gap.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Weak};
 
 use rubato::{
     audioadapter_buffers::direct::InterleavedSlice, calculate_cutoff, Async, FixedAsync,
@@ -17,6 +17,8 @@ pub const SPEECH_RATE: u32 = 16_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeechError {
+    /// The visit was locked, so its key is gone.
+    Locked,
     /// No audio in the visit can be read.
     Unreadable,
     /// The resampler refused its settings or a buffer.
@@ -35,9 +37,12 @@ pub enum Part {
 
 /// Yields parts in order, without holes or overlaps, from 0 to the end of the
 /// visit. Reads one segment at a time. Ends after the first error.
-pub struct SpeechAudio<'a> {
-    visit: &'a UnlockedVisit,
+pub struct SpeechAudio {
+    /// Never keeps the key alive between reads.
+    visit: Weak<UnlockedVisit>,
     source_rate: u32,
+    /// Recorded samples in the visit.
+    total: u64,
     /// The next recorded sample to read.
     position: u64,
     /// The next 16 kHz sample to yield.
@@ -48,20 +53,27 @@ pub struct SpeechAudio<'a> {
     resampler: Option<Resampler>,
 }
 
-impl<'a> SpeechAudio<'a> {
-    pub fn new(visit: &'a UnlockedVisit) -> Result<Self, SpeechError> {
-        let source_rate = visit.sample_rate().ok_or(SpeechError::Unreadable)?;
+impl SpeechAudio {
+    pub fn new(visit: Weak<UnlockedVisit>) -> Result<Self, SpeechError> {
+        let unlocked = visit.upgrade().ok_or(SpeechError::Locked)?;
+        let source_rate = unlocked.sample_rate().ok_or(SpeechError::Unreadable)?;
         let resampler = (source_rate != SPEECH_RATE)
             .then(|| Resampler::new(source_rate))
             .transpose()?;
         Ok(Self {
             visit,
             source_rate,
+            total: unlocked.total_samples(),
             position: 0,
             offset: 0,
             gap: None,
             resampler,
         })
+    }
+
+    /// The offset where the visit ends.
+    pub fn end(&self) -> u64 {
+        self.to_speech(self.total)
     }
 
     /// The first 16 kHz sample at or after a recorded sample. Exact at the start
@@ -70,20 +82,31 @@ impl<'a> SpeechAudio<'a> {
         (position * u64::from(SPEECH_RATE)).div_ceil(u64::from(self.source_rate))
     }
 
+    /// The rest of the segment at `position`, or where the audio continues.
+    fn read(&self) -> Result<Result<Vec<i16>, u64>, SpeechError> {
+        let visit = self.visit.upgrade().ok_or(SpeechError::Locked)?;
+        let samples = visit.read_from(self.position);
+        Ok(samples.ok_or_else(|| visit.next_present(self.position)))
+    }
+
     /// Reads one segment, or finishes the audio before a gap or the end.
     fn advance(&mut self) -> Result<Vec<f32>, SpeechError> {
         let run_end = self.to_speech(self.position);
-        if self.position < self.visit.total_samples() {
-            if let Some(samples) = self.visit.read_from(self.position) {
-                self.position += samples.len() as u64;
-                let samples = samples.into_iter().map(|s| f32::from(s) / 32768.0);
-                return match &mut self.resampler {
-                    Some(resampler) => resampler.push(&samples.collect::<Vec<_>>()),
-                    None => Ok(samples.collect()),
-                };
+        if self.position < self.total {
+            match self.read()? {
+                Ok(samples) => {
+                    self.position += samples.len() as u64;
+                    let samples = samples.into_iter().map(|s| f32::from(s) / 32768.0);
+                    return match &mut self.resampler {
+                        Some(resampler) => resampler.push(&samples.collect::<Vec<_>>()),
+                        None => Ok(samples.collect()),
+                    };
+                }
+                Err(next) => {
+                    self.position = next;
+                    self.gap = Some(run_end..self.to_speech(next));
+                }
             }
-            self.position = self.visit.next_present(self.position);
-            self.gap = Some(run_end..self.to_speech(self.position));
         }
         match &mut self.resampler {
             Some(resampler) if self.offset < run_end => {
@@ -94,7 +117,7 @@ impl<'a> SpeechAudio<'a> {
     }
 }
 
-impl Iterator for SpeechAudio<'_> {
+impl Iterator for SpeechAudio {
     type Item = Result<Part, SpeechError>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -103,7 +126,7 @@ impl Iterator for SpeechAudio<'_> {
                 self.offset = gap.end;
                 return Some(Ok(Part::Gap(gap)));
             }
-            let end = self.to_speech(self.visit.total_samples());
+            let end = self.end();
             if self.offset >= end {
                 return None;
             }
@@ -238,6 +261,7 @@ mod tests {
         f64::consts::TAU,
         fs,
         path::Path,
+        sync::Arc,
     };
 
     use tempfile::{tempdir, TempDir};
@@ -301,13 +325,25 @@ mod tests {
         (home, writer)
     }
 
-    fn unlock(home: &Path) -> UnlockedVisit {
-        UnlockedVisit::unlock(home, &id(ID), PASSPHRASE.into()).unwrap()
+    fn unlock(home: &Path) -> Arc<UnlockedVisit> {
+        unlock_named(home, ID)
+    }
+
+    fn unlock_named(home: &Path, name: &str) -> Arc<UnlockedVisit> {
+        Arc::new(UnlockedVisit::unlock(home, &id(name), PASSPHRASE.into()).unwrap())
+    }
+
+    fn stream(visit: &Arc<UnlockedVisit>) -> Result<SpeechAudio, SpeechError> {
+        SpeechAudio::new(Arc::downgrade(visit))
+    }
+
+    fn delete(visit: Arc<UnlockedVisit>) {
+        Arc::into_inner(visit).unwrap().delete().unwrap();
     }
 
     fn parts(home: &Path) -> Vec<Part> {
         let visit = unlock(home);
-        let parts = SpeechAudio::new(&visit).unwrap();
+        let parts = stream(&visit).unwrap();
         parts.collect::<Result<_, _>>().unwrap()
     }
 
@@ -448,16 +484,16 @@ mod tests {
 
         fs::copy(folder.join(audio_file(1)), folder.join(audio_file(2))).unwrap();
         let name = folder.file_name().unwrap().to_str().unwrap();
-        let visit = UnlockedVisit::unlock(home.path(), &id(name), PASSPHRASE.into()).unwrap();
-        let stream = SpeechAudio::new(&visit).unwrap();
-        let parts = joined(stream.collect::<Result<_, _>>().unwrap());
+        let visit = unlock_named(home.path(), name);
+        let parts = stream(&visit).unwrap();
+        let parts = joined(parts.collect::<Result<_, _>>().unwrap());
         assert_eq!(parts.len(), 3);
         assert!(matches!(&parts[0], Part::Audio { start: 0, samples } if samples.len() == 80_000));
         assert_eq!(parts[1], Part::Gap(80_000..160_000));
         assert!(
             matches!(&parts[2], Part::Audio { start: 160_000, samples } if samples.len() == 4000)
         );
-        visit.delete().unwrap();
+        delete(visit);
         assert!(!folder.exists());
     }
 
@@ -476,10 +512,7 @@ mod tests {
         let (home, writer) = save(48_000, &tone(48_000, 440.0, 1000));
         damage(&writer.folder.join(audio_file(1)));
         let visit = unlock(home.path());
-        assert_eq!(
-            SpeechAudio::new(&visit).err(),
-            Some(SpeechError::Unreadable)
-        );
+        assert_eq!(stream(&visit).err(), Some(SpeechError::Unreadable));
     }
 
     #[test]
@@ -512,7 +545,7 @@ mod tests {
         let full = segment_length(48_000);
         let (home, writer) = save(48_000, &tone(48_000, 440.0, 4 * full));
         let visit = unlock(home.path());
-        let mut speech = SpeechAudio::new(&visit).unwrap();
+        let mut speech = stream(&visit).unwrap();
         assert!(matches!(
             speech.next(),
             Some(Ok(Part::Audio { start: 0, .. }))
@@ -524,7 +557,19 @@ mod tests {
         assert_eq!(speech.next(), Some(Ok(Part::Gap(80_000..160_000))));
         drop(speech);
         assert_eq!(visit.read_from(3 * full as u64).unwrap().len(), full);
-        visit.delete().unwrap();
+        delete(visit);
+    }
+
+    #[test]
+    fn locking_partway_is_an_error_and_never_a_gap() {
+        let (home, _) = save(16_000, &tone(16_000, 440.0, 160_000));
+        let visit = unlock(home.path());
+        let mut speech = stream(&visit).unwrap();
+        assert!(matches!(speech.next(), Some(Ok(Part::Audio { .. }))));
+        // Nothing in the stream keeps the visit open between reads.
+        delete(visit);
+        assert_eq!(speech.next(), Some(Err(SpeechError::Locked)));
+        assert_eq!(speech.next(), None);
     }
 
     #[test]
@@ -543,7 +588,7 @@ mod tests {
             let before = HELD.get();
             PEAK.set(before);
             let mut samples = 0;
-            for part in SpeechAudio::new(&visit).unwrap() {
+            for part in stream(&visit).unwrap() {
                 match part.unwrap() {
                     Part::Audio { samples: block, .. } => samples += block.len(),
                     Part::Gap(range) => panic!("unexpected gap at {}", range.start),

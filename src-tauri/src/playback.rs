@@ -23,6 +23,7 @@ const BUFFER_SECONDS: usize = 2;
 const TICK: Duration = Duration::from_millis(20);
 /// Lets the audio device finish the last buffer it already took.
 const TAIL: Duration = Duration::from_millis(100);
+const READ_CHECK: Duration = Duration::from_millis(1);
 
 /// Dropping this closes the audio output.
 pub type OutputStream = Box<dyn Any + Send>;
@@ -317,11 +318,19 @@ impl Player {
         }
     }
 
-    /// Stops playback and returns the visit.
-    pub fn into_visit(self) -> Option<UnlockedVisit> {
-        let Self { visit, state, .. } = self;
+    /// Stops playback and returns the visit. No one else can read it afterward.
+    pub fn into_visit(self) -> UnlockedVisit {
+        let Self {
+            mut visit, state, ..
+        } = self;
         drop(state);
-        Arc::into_inner(visit)
+        loop {
+            match Arc::try_unwrap(visit) {
+                Ok(visit) => return visit,
+                Err(shared) => visit = shared,
+            }
+            thread::sleep(READ_CHECK);
+        }
     }
 
     /// Takes over the position, and the outcome if playback ended by itself.
