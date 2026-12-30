@@ -5,10 +5,10 @@ English and Spanish evaluation. None has qualified as the default.
 See the [Turbo screening protocol](screen/README.md).
 
 The app can [import](../README.md#add-the-transcription-model) `large-v3-turbo` from a
-local file. It refuses Base and Small. The app does not download models or run them yet.
+local file and use it to transcribe. It refuses Base and Small. The app does not download models.
 The build includes this catalog, so a changed entry takes effect only in a new build.
 [models.rs](../src-tauri/src/models.rs) checks the size and SHA-256 during import and
-again each time the app opens the model.
+again each time the app loads the model. Whisper gets the same bytes that passed the check.
 
 If you already have a local candidate, run one of these commands from the
 repository root with Node.js 22.12 or newer. Replace the example path with yours.
@@ -33,6 +33,28 @@ PSS_TURBO_MODEL="/path/to/ggml-large-v3-turbo.bin" cargo test \
   --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe \
   models::tests::imports_the_real_model -- --exact --ignored
 ```
+
+## Test transcription
+
+This test saves two temporary encrypted visits. Each has a synthetic clip, five seconds of
+damaged audio, and a clip in the other language. The test runs the real model through the app's library
+code, locks and deletes a visit during a step, and prints the text. It needs
+two 16 kHz mono WAV files of up to five seconds and about 4 GB of free memory.
+It only reads your files.
+
+```sh
+PSS_TURBO_MODEL="/path/to/ggml-large-v3-turbo.bin" \
+PSS_ENGLISH_WAV="/path/to/english.wav" \
+PSS_SPANISH_WAV="/path/to/spanish.wav" \
+cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe \
+  whisper::tests::transcribes_a_synthetic_visit_with_the_real_model -- --exact --ignored --nocapture
+```
+
+On December 30, 2026, it passed on a MacBook Pro with an M1 Pro and macOS 26.7.3.
+Two clips of about four seconds took 10 to 12 seconds with a chosen language and 19 to
+20 seconds with detection, including loading the model. Memory peaked at 3.7 GB. These clips
+check the timing of lines and gaps. They say nothing about accuracy or the speed of a
+long visit. With English chosen, the model translated the Spanish clip into English.
 
 ## Updating a candidate
 
