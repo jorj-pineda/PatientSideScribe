@@ -25,9 +25,35 @@ The app starts in Spanish if your device language is Spanish, otherwise in
 English. Use the language control to switch. The app remembers your choice
 on this device when local storage is available.
 
+The Rust build also compiles whisper.cpp, so install [CMake](https://cmake.org/download/).
+On Windows, install [LLVM](https://github.com/llvm/llvm-project/releases) too.
+If the build cannot find `libclang`, set `LIBCLANG_PATH` to LLVM's `bin` folder.
+The app does not use whisper.cpp yet.
+
 To check playback, install the headless Chromium browser with
 `npx playwright install chromium --only-shell` after `npm ci`.
 Run `npm run test:playback`. The test starts its own local server.
+
+### Processor support
+
+[.cargo/config.toml](.cargo/config.toml) sets the processor features whisper.cpp may use,
+so a build does not depend on the computer that made it. `whisper-rs` runs with
+no optional features, which leaves out Metal and other GPU support.
+
+| Computer | Oldest processor | Flags |
+|---|---|---|
+| Mac | Apple M1, macOS 11 | `GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16` |
+| Windows x64 | Any with SSE4.2 | `GGML_SSE42=ON`. AVX, AVX2, BMI2, FMA, and F16C are off. |
+
+Both use `GGML_NATIVE=OFF`. We do not test Intel Macs or Windows on Arm.
+We have not measured transcription speed with these flags. The Windows build may be slow
+because whisper.cpp keeps much of its faster x64 code for AVX and newer.
+
+Run Cargo inside this repository so it reads the file. After changing a flag, run
+`cargo clean --manifest-path src-tauri/Cargo.toml -p whisper-rs-sys`.
+Cargo does not rebuild whisper.cpp for a flag change alone.
+To see the features in your build, run
+`cargo test --manifest-path src-tauri/Cargo.toml --test whisper_native -- --nocapture`.
 
 ## Record a visit
 
