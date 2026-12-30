@@ -135,6 +135,7 @@ enum Contents {
 type Stop = OnceLock<ModelError>;
 
 /// Stops one task and no later one, unlike `ModelStore::interrupt`.
+#[derive(Clone)]
 pub struct Stopper(Arc<Stop>);
 
 impl Stopper {
@@ -143,7 +144,11 @@ impl Stopper {
     }
 
     pub fn is_stopped(&self) -> bool {
-        self.0.get().is_some()
+        self.reason().is_some()
+    }
+
+    pub fn reason(&self) -> Option<ModelError> {
+        self.0.get().copied()
     }
 }
 

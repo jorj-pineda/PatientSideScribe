@@ -444,6 +444,12 @@ impl ClaimedVisit {
         &self.locked_key
     }
 
+    pub fn delete(self) -> Result<(), LibraryError> {
+        let folder = unchanged_folder(&self.home, &self.id, &self.key_file)?;
+        let original = same_file::Handle::from_path(folder)?;
+        delete_files(&self.home, &self.id, Some(self.key_file), original)
+    }
+
     /// `identity` is what the locked key held.
     pub fn unlock(self, identity: pq::Identity) -> Result<UnlockedVisit, LibraryError> {
         let Self {
@@ -672,9 +678,14 @@ impl UnlockedVisit {
         unchanged_folder(&self.home, &self.details.id, &self.key_file)
     }
 
-    pub fn delete(self) -> Result<(), LibraryError> {
-        let original = same_file::Handle::from_path(self.unchanged_folder()?)?;
-        delete_files(&self.home, &self.details.id, Some(self.key_file), original)
+    /// Forgets the key but keeps everyone else away from the visit.
+    pub fn lock(self) -> ClaimedVisit {
+        ClaimedVisit {
+            home: self.home,
+            id: self.details.id,
+            locked_key: self.locked_key,
+            key_file: self.key_file,
+        }
     }
 }
 
@@ -1027,7 +1038,7 @@ mod tests {
             let audio = [visit.read_from(0).unwrap(), visit.read_from(5000).unwrap()].concat();
             assert_eq!(audio, speech(7000));
 
-            visit.delete().unwrap();
+            visit.lock().delete().unwrap();
             assert!(!copy.exists());
             assert!(copy.parent().unwrap().exists());
         }
@@ -1542,7 +1553,7 @@ mod tests {
         fs::rename(&key, &moved).unwrap();
         fs::write(&key, &original).unwrap();
 
-        assert_eq!(visit.delete(), Err(LibraryError::UnsafeLocation));
+        assert_eq!(visit.lock().delete(), Err(LibraryError::UnsafeLocation));
         assert_eq!(walk(&writer.folder), before);
         assert_eq!(fs::read(moved).unwrap(), original);
     }
@@ -1570,7 +1581,7 @@ mod tests {
         }
         let visit = unlock(home.path(), ID).unwrap();
         assert_eq!(visit.transcript(), transcript.into());
-        visit.delete().unwrap();
+        visit.lock().delete().unwrap();
         assert!(!writer.folder.exists());
     }
 
@@ -1667,7 +1678,7 @@ mod tests {
             let visit = unlock(home.path(), ID).unwrap();
             assert_eq!(visit.transcript(), SavedTranscript::Unreadable, "{index}");
             assert_eq!(visit.read_from(0).unwrap(), speech(5000));
-            visit.delete().unwrap();
+            visit.lock().delete().unwrap();
             assert!(!writer.folder.exists(), "{index}");
         }
     }
@@ -1697,7 +1708,7 @@ mod tests {
 
         fs::write(writer.folder.join("audio-000004.wav.age.partial"), "cut").unwrap();
         fs::write(writer.folder.join(".DS_Store"), "view").unwrap();
-        unlock(home.path(), ID).unwrap().delete().unwrap();
+        unlock(home.path(), ID).unwrap().lock().delete().unwrap();
         assert_eq!(walk(home.path()), expected);
     }
 
@@ -1706,7 +1717,7 @@ mod tests {
         let (home, writer) = saved_home();
         let refuses = |what: &str| {
             let before = walk(home.path());
-            let result = unlock(home.path(), ID).unwrap().delete();
+            let result = unlock(home.path(), ID).unwrap().lock().delete();
             assert_eq!(result, Err(LibraryError::UnexpectedItems), "{what}");
             assert_eq!(walk(home.path()), before, "{what}");
         };
@@ -1761,7 +1772,7 @@ mod tests {
             let before = walk(elsewhere.path());
 
             // Also when the link appears after the visit was unlocked.
-            assert!(visit.delete().is_err(), "{level}");
+            assert!(visit.lock().delete().is_err(), "{level}");
             assert_eq!(
                 unlock(home.path(), ID).err(),
                 Some(LibraryError::UnsafeLocation),

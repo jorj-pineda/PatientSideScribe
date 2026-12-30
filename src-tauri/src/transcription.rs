@@ -4,13 +4,14 @@
 //! The `Job` holds the key for that one visit until the work ends, so it can go
 //! on after the library locks. The thread borrows the visit for one read at a
 //! time. It saves only while it holds the job's progress, so once the library
-//! has dropped the `Job`, the thread has no key and writes nothing.
+//! has stopped the `Job`, the thread has no key and writes nothing. The `Worker`
+//! tells when the thread has let go of the model too.
 
 use std::{
     iter::Peekable,
     ops::Range,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
     thread,
 };
 
@@ -125,12 +126,10 @@ pub trait Recognizer {
     ) -> Result<Vec<Heard>, TranscriptionError>;
 }
 
-/// A transcription in progress or its outcome. Dropping this cancels the work.
-/// If the transcript is being saved at that moment, dropping waits for the
-/// write, so nothing changes in the visit's folder afterward.
+/// A transcription in progress or its outcome. Dropping this stops the work.
 pub struct Job {
-    stopper: Stopper,
     progress: Arc<Mutex<Progress>>,
+    worker: Worker,
 }
 
 struct Progress {
@@ -139,66 +138,118 @@ struct Progress {
     visit: Option<Arc<UnlockedVisit>>,
 }
 
+impl Progress {
+    /// Only the first ending counts.
+    fn end(&mut self, status: Status) {
+        if self.visit.take().is_some() {
+            self.status = status;
+        }
+    }
+}
+
+/// The thread behind a job. A model can take a few seconds to notice that it
+/// was stopped, and it keeps its memory until then.
+#[derive(Clone)]
+pub struct Worker {
+    stopper: Stopper,
+    ended: Arc<OnceLock<()>>,
+}
+
+impl Worker {
+    pub fn is_stopped(&self) -> bool {
+        self.stopper.is_stopped()
+    }
+
+    /// Returns once the thread holds nothing anymore.
+    pub fn wait(&self) {
+        self.ended.wait();
+    }
+}
+
+/// Reports the end even if the thread panics or never starts.
+struct ReportsEnd(Arc<OnceLock<()>>);
+
+impl Drop for ReportsEnd {
+    fn drop(&mut self) {
+        let _ = self.0.set(());
+    }
+}
+
 impl Drop for Job {
     fn drop(&mut self) {
-        self.cancel();
+        let _ = self.stop(ModelError::Canceled.into());
     }
 }
 
 impl Job {
     /// Returns at once. The work holds `task` until the model is out of memory,
-    /// so two models are never loaded together.
-    pub fn start<R: Recognizer>(
+    /// so two models are never loaded together. It also holds what `stay_awake`
+    /// returns for as long as it runs.
+    pub fn start<R: Recognizer, A>(
         visit: Arc<UnlockedVisit>,
         task: Task,
         language: SpokenLanguage,
+        stay_awake: impl FnOnce() -> A + Send + 'static,
         load: impl FnOnce(&Task) -> Result<R, TranscriptionError> + Send + 'static,
     ) -> Result<Self, TranscriptionError> {
         let borrowed = Arc::downgrade(&visit);
         let job = Self {
-            stopper: task.stopper(),
             progress: Arc::new(Mutex::new(Progress {
                 status: Status::Loading,
                 visit: Some(visit),
             })),
+            worker: Worker {
+                stopper: task.stopper(),
+                ended: Arc::default(),
+            },
         };
         let progress = Arc::downgrade(&job.progress);
+        let run = move || {
+            let awake = stay_awake();
+            let work = || {
+                transcribe(borrowed, &task, language, load, |percent| {
+                    if let Some(progress) = progress.upgrade() {
+                        let mut progress = lock(&progress);
+                        if progress.visit.is_some() {
+                            progress.status = Status::Transcribing { percent };
+                        }
+                    }
+                })
+            };
+            let result =
+                catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(TranscriptionError::Failed));
+            let Some(progress) = progress.upgrade() else {
+                return;
+            };
+            let mut progress = lock(&progress);
+            let saved = result.and_then(|entries| {
+                task.keep_going()?;
+                let transcript = Transcript {
+                    model: task.model(),
+                    language,
+                    entries,
+                };
+                let visit = progress.visit.as_ref();
+                visit
+                    .ok_or(TranscriptionError::Locked)?
+                    .save_transcript(&transcript)
+                    .map_err(|_| TranscriptionError::NotSaved)
+            });
+            // Before the interface can offer to start again.
+            drop(task);
+            drop(awake);
+            progress.end(match saved {
+                Ok(()) => Status::Done,
+                Err(error) => Status::Failed { error },
+            });
+        };
+        let ended = ReportsEnd(job.worker.ended.clone());
         thread::Builder::new()
             .name("transcription".into())
             .spawn(move || {
-                let work = || {
-                    transcribe(borrowed.clone(), &task, language, load, |percent| {
-                        if let Some(progress) = progress.upgrade() {
-                            lock(&progress).status = Status::Transcribing { percent };
-                        }
-                    })
-                };
-                let result =
-                    catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(TranscriptionError::Failed));
-                let Some(progress) = progress.upgrade() else {
-                    return;
-                };
-                let mut progress = lock(&progress);
-                let saved = result.and_then(|entries| {
-                    task.keep_going()?;
-                    let transcript = Transcript {
-                        model: task.model(),
-                        language,
-                        entries,
-                    };
-                    let visit = progress.visit.as_ref();
-                    visit
-                        .ok_or(TranscriptionError::Locked)?
-                        .save_transcript(&transcript)
-                        .map_err(|_| TranscriptionError::NotSaved)
-                });
-                // Before the interface can offer to start again.
-                drop(task);
-                progress.visit = None;
-                progress.status = match saved {
-                    Ok(()) => Status::Done,
-                    Err(error) => Status::Failed { error },
-                };
+                let _ended = ended;
+                // Drops everything it holds before `_ended`.
+                run();
             })
             .map_err(|_| TranscriptionError::Failed)?;
         Ok(job)
@@ -213,14 +264,27 @@ impl Job {
         lock(&self.progress).visit.clone()
     }
 
-    /// Returns the outcome if the work had already ended. Otherwise nothing is
-    /// saved from here on.
-    pub fn cancel(&self) -> Option<Status> {
-        self.stopper.stop(ModelError::Canceled);
-        match self.status() {
-            Status::Loading | Status::Transcribing { .. } => None,
-            ended => Some(ended),
-        }
+    pub fn worker(&self) -> Worker {
+        self.worker.clone()
+    }
+
+    /// Ends the work with `error`, or because of a recording if one stopped the
+    /// model first. If the transcript is being saved at that moment, this waits
+    /// for the write, so nothing changes in the visit's folder afterward.
+    ///
+    /// The key is gone once nobody holds the returned visit. If the work had
+    /// already ended, this returns the outcome instead.
+    pub fn stop(&self, error: TranscriptionError) -> Result<Weak<UnlockedVisit>, Status> {
+        self.worker.stopper.stop(ModelError::Canceled);
+        let mut progress = lock(&self.progress);
+        let visit = progress.visit.as_ref().ok_or(progress.status)?;
+        let visit = Arc::downgrade(visit);
+        let error = match self.worker.stopper.reason() {
+            Some(ModelError::Recording) => ModelError::Recording.into(),
+            _ => error,
+        };
+        progress.end(Status::Failed { error });
+        Ok(visit)
     }
 }
 

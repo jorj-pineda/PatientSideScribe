@@ -30,7 +30,7 @@ rfd = { version = "0.18.0", default-features = false }
 tauri = { version = "2", features = ["tray-icon"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_Power"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 libc = "0.2"
@@ -39,6 +39,7 @@ libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "NSObject", "NSProcessInfo", "NSString"] }
 
 # Unoptimized scrypt takes many seconds at the work factor the app uses.
 [profile.dev.package.scrypt]

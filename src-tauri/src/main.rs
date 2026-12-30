@@ -16,6 +16,7 @@ mod recovery_code;
 mod saved_visits;
 mod speaker;
 mod speech_audio;
+mod stay_awake;
 mod transcript_file;
 mod transcription;
 mod visit_folder;
@@ -34,6 +35,7 @@ use recording::{Interruption, Recorder, StartError, Status};
 use saved_visits::{LibraryError, Listing, VisitDetails, VisitId};
 use serde::Serialize;
 use speaker::SystemSpeaker;
+use stay_awake::StayAwake;
 use tauri::{
     webview::{PageLoadEvent, PermissionResponse},
     AppHandle, Manager, RunEvent, Runtime, State, WebviewWindow, WindowEvent,
@@ -149,8 +151,9 @@ fn start_recording(
     confirmation: Confirmation,
 ) -> Result<(), StartError> {
     recorder.start(recording_home(&app)?, &confirmation, || {
-        library.lock();
+        // In this order, a transcription can say that the recording ended it.
         models.interrupt(ModelError::Recording);
+        library.lock();
     })
 }
 
@@ -338,10 +341,10 @@ fn start_transcription(
     language: SpokenLanguage,
 ) -> Result<(), TranscriptionError> {
     let data = model_data(&app)?;
-    let task = models.begin(|| recorder.is_active())?;
-    // A recording that starts from here on locks the library.
-    library.transcribe(&visit_id, |visit| {
-        Job::start(visit, task, language, move |task| {
+    // A recording that starts after the check locks the library.
+    let begin = || models.begin(|| recorder.is_active());
+    library.transcribe(&visit_id, begin, |visit, task| {
+        Job::start(visit, task, language, StayAwake::begin, move |task| {
             Whisper::load(task, &data)
         })
     })
