@@ -38,7 +38,7 @@ export async function checkRecordingConsent(page) {
       async invoke(command, args) {
         if (command === "recording_status") return { phase };
         if (command === "list_visits") return { visits: [], skipped: 0 };
-        if (command === "has_sample_copy") return false;
+        if (command === "has_sample_copy" || command === "has_model") return false;
         if (command === "begin_recording_consent") {
           window.calls.push(command);
           return { attemptId: String(++attempt), promptVersion: "recording-1" };

@@ -9,6 +9,7 @@ import {
   preferredLanguage,
 } from "./i18n";
 import { LibraryPanel } from "./LibraryPanel";
+import { ModelPanel, type ModelSetup } from "./ModelPanel";
 import { isActive, recordingStatus, type RecordingStatus } from "./recording";
 import { RecordingPanel } from "./RecordingPanel";
 import { type SampleCopy, SampleCopyPanel } from "./SampleCopyPanel";
@@ -29,6 +30,11 @@ function initialLanguage(): Language {
 export function App() {
   const [language, setLanguage] = useState(initialLanguage);
   const [copy, setCopy] = useState<SampleCopy>({ status: "checking" });
+  const [model, setModel] = useState<ModelSetup>({
+    file: "checking",
+    task: null,
+    message: null,
+  });
   const [recording, setRecording] = useState<RecordingStatus>({ phase: "idle" });
   const active = isActive(recording);
 
@@ -83,10 +89,11 @@ export function App() {
           recording={recording}
           onStarted={() => setRecording({ phase: "starting" })}
         />
-        {/* A dialog in either could cover the stop button. */}
+        {/* A dialog in any of these could cover the stop button. */}
         {!active && (
           <>
             <LibraryPanel language={language} />
+            <ModelPanel language={language} setup={model} onChange={setModel} />
             <VisitView copy={copy} language={language} onCopyChange={setCopy} />
           </>
         )}
