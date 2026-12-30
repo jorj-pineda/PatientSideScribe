@@ -144,7 +144,8 @@ audio still waiting to be written.
 4. Select **Close recording** to go back to the list, or **Lock library** when you are done.
 
 The library also locks when you start recording, reload or close the window, or quit. It
-locks itself after 5 minutes without playback or use of the playback controls.
+locks itself after 5 minutes unless you play a recording, use the playback controls, or scroll,
+select, or use the keyboard in a transcript.
 Time the computer spends asleep counts. Locking removes the open recording and its
 transcript from the window and drops the key from memory.
 
@@ -351,15 +352,23 @@ recording. The app then keeps only that recording's key, saves the finished tran
 encrypted, and shows none of its text until you unlock the library. The list under **Your recordings**
 shows the progress and lets you cancel.
 
+The app asks the computer not to fall asleep while it transcribes. Closing the lid or choosing
+Sleep still pauses the work. We checked the request on one Mac, and it has not run on Windows.
+
 Transcription stops if you lock the library, start a recording, or quit. For an older recording
 with its own passphrase, it also stops if you close that recording or open another. The app drops
-the recording's key at once. The model can take a few more seconds to finish its current step and
-free its memory. Until then, the app says that the model is in use. To retry, open the recording
-and select **Transcribe** again.
+the recording's key at once. The list says why it stopped until you try again or quit the app.
+To retry, open the recording and select **Transcribe** or **Transcribe again**.
+
+The model can take a few more seconds to finish its current step and free its memory. If you
+retry or delete the recording during that time, the app waits for the model first.
 
 Loading the model checks all 1.6 GB again and briefly holds two copies in memory.
 Expect the app to use almost 4 GB at that moment. We have not tested a computer
 with 8 GB.
+
+The model misses our accuracy targets, above all for medication names and for negations in Spanish.
+It can also invent text during long pauses. See the [scores and what is untested](models/screen/turbo-status.md).
 
 ## How a visit will work
 
