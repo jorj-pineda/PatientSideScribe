@@ -86,10 +86,13 @@ until step 3 is complete.
       [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52794485368)
       for [pull request 55](https://github.com/jorj-pineda/PatientSideScribe/pull/55)
       on December 30, 2026. The README lists the [processors](README.md#processor-support).
-- [ ] Import a local model file. Accept it only if its size and SHA-256 match
+- [x] Import a local model file. Accept it only if its size and SHA-256 match
       [the pinned catalog](models/whisper.json). Check the file again before each
       use. Test missing, truncated, changed, and wrong files. Replacing the model
       must not affect recordings or transcripts.
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52823264692)
+      for [pull request 56](https://github.com/jorj-pineda/PatientSideScribe/pull/56)
+      on December 30, 2026.
 - [ ] Decrypt and resample the audio to 16 kHz in parts, so memory does not
       grow with the length of the visit. Keep decrypted audio out of files.
 - [ ] Skip missing and damaged audio and mark the gap in the transcript. Do not
