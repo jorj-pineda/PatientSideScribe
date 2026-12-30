@@ -248,15 +248,19 @@ impl Task {
             Ok(false) | Err(PathError::Storage) => return Err(ModelError::SourceUnreadable),
         }
         let unreadable = |_| ModelError::SourceUnreadable;
-        let source = File::open(source).map_err(unreadable)?;
-        let bytes = source.metadata().map_err(unreadable)?.len();
+        let file = File::open(source).map_err(unreadable)?;
+        let bytes = file.metadata().map_err(unreadable)?.len();
         if bytes < self.spec.bytes {
             return Err(ModelError::Incomplete);
         }
         if bytes > self.spec.bytes {
             return Err(ModelError::WrongFile);
         }
-        self.install(data, source)
+        let folder = data.join(FOLDER);
+        if entry_is(&folder, fs::Metadata::is_dir)? {
+            remove_abandoned_imports(&folder, source);
+        }
+        self.install(data, file)
     }
 
     fn install(&self, data: &Path, mut source: impl Read) -> Result<(), ModelError> {
@@ -264,7 +268,6 @@ impl Task {
         let folder = create_folders(data, &[FOLDER])?;
         let model = folder.join(&self.spec.file);
         entry_is(&model, fs::Metadata::is_file)?;
-        remove_abandoned_imports(&folder);
 
         let mut partial = tempfile::Builder::new()
             .prefix(PARTIAL_PREFIX)
@@ -345,7 +348,7 @@ impl Task {
 
 /// A crash can leave a large partial copy behind. Best effort, and skips a
 /// copy that another running app still holds locked.
-fn remove_abandoned_imports(folder: &Path) {
+fn remove_abandoned_imports(folder: &Path, source: &Path) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
@@ -355,7 +358,10 @@ fn remove_abandoned_imports(folder: &Path) {
             .to_str()
             .is_some_and(|name| name.starts_with(PARTIAL_PREFIX) && name.ends_with(PARTIAL_SUFFIX));
         let path = entry.path();
-        if !is_partial || entry_is(&path, fs::Metadata::is_file) != Ok(true) {
+        if !is_partial
+            || entry_is(&path, fs::Metadata::is_file) != Ok(true)
+            || !matches!(same_file::is_same_file(&path, source), Ok(false))
+        {
             continue;
         }
         if File::open(&path).is_ok_and(|file| file.try_lock().is_ok()) {
@@ -666,6 +672,16 @@ mod tests {
         drop(task);
         assert_eq!(begin(true), Err(ModelError::Recording));
         assert_eq!(begin(false), Ok(()));
+    }
+
+    #[test]
+    fn cleanup_preserves_the_selected_source() {
+        let fixture = Fixture::new();
+        fixture.place(b"earlier model");
+        let selected = fixture.data().join("models/import-selected.part");
+        fs::write(&selected, model_bytes()).unwrap();
+        assert_eq!(fixture.import(&selected), Ok(()));
+        assert_eq!(fs::read(selected).unwrap(), model_bytes());
     }
 
     #[test]
