@@ -407,7 +407,7 @@ export const messages: Record<Language, Messages> = {
         outOfMemory: "There is not enough free memory. Close other apps, then try again.",
         failed: "Transcription failed. The recording was not changed. Try again.",
         notSaved:
-          "The app could not save the transcript. The recording was not changed. Check the free disk space and folder permissions, then try again.",
+          "The app could not confirm that the transcript was saved. The recording was not changed. Check the free disk space and folder permissions, then try again.",
         recording:
           "Recording comes first, so transcription stopped. Try again after you finish recording.",
         busy: "The app is still using the model. Try again in a moment.",
@@ -724,7 +724,7 @@ export const messages: Record<Language, Messages> = {
           "No hay suficiente memoria libre. Cierre otras aplicaciones e inténtelo de nuevo.",
         failed: "La transcripción falló. La grabación no cambió. Inténtelo de nuevo.",
         notSaved:
-          "No se pudo guardar la transcripción. La grabación no cambió. Revise el espacio libre y los permisos de la carpeta e inténtelo de nuevo.",
+          "No se pudo confirmar que se guardó la transcripción. La grabación no cambió. Revise el espacio libre y los permisos de la carpeta e inténtelo de nuevo.",
         recording:
           "La grabación tiene prioridad, así que se detuvo la transcripción. Cuando termine de grabar, inténtelo de nuevo.",
         busy: "La aplicación todavía está usando el modelo. Inténtelo de nuevo en un momento.",

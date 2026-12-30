@@ -147,17 +147,19 @@ done
 ```
 
 These commands use the file names as they are. They do not check segment order.
-To read the transcript in Terminal without writing it to a file, run this in the same folder.
+The new WAV files are not encrypted. Anyone who can use your computer can play
+them, and a sync or backup service may copy them. Delete them when you are done.
+
+To read the transcript in Terminal, run this in the same folder. The text may
+remain visible in your terminal history.
 
 ```bash
 (
+set -e
 KEY="$(age -d key.age)"
 age -d -i <(printf '%s\n' "$KEY") transcript.age
 )
 ```
-
-The new WAV files are not encrypted. Anyone who can use your computer can play
-them, and a sync or backup service may copy them. Delete them when you are done.
 
 If a recording does not unlock, for example because you forgot the passphrase,
 the app cannot delete it.
@@ -248,7 +250,9 @@ before version 0.1.
 
 The transcript opens when you unlock the recording and disappears when it locks. You do not
 need the model to read it. **Transcribe again** replaces it only when the new transcript is
-ready. If you cancel or transcription fails, the saved one stays.
+ready. Canceling before replacement or a failed transcription leaves the earlier
+file intact. If the app cannot confirm a save, it reopens the file on disk so
+you can check which transcript is there.
 
 If the app cannot read the transcript, it tells you. You can still play and delete the
 recording. Deleting the recording deletes its transcript too.

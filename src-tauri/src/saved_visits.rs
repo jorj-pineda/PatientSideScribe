@@ -1200,6 +1200,26 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_sync_error_after_replacement_leaves_the_new_transcript_readable() {
+        let (home, writer) = saved_home();
+        let visit = unlock(home.path(), ID).unwrap();
+        let mut transcript = synthetic_transcript();
+        visit.save_transcript(&transcript).unwrap();
+        transcript.entries.pop();
+        let fault = Fault::new(0, Stage::FolderSync, Effect::FailOnce(io::ErrorKind::Other));
+        fault.install();
+        assert_eq!(
+            visit.save_transcript(&transcript),
+            Err(LibraryError::Storage)
+        );
+        assert_eq!(fault.hits(), 1);
+        drop(visit);
+        let reopened = unlock(home.path(), ID).unwrap();
+        assert_eq!(reopened.transcript(), transcript.into());
+        assert!(!writer.folder.join("transcript.age.partial").exists());
+    }
+
+    #[test]
     fn refuses_to_save_into_a_replaced_folder_or_over_a_link() {
         let (home, writer) = saved_home();
         let key = writer.folder.join(KEY_FILE);
