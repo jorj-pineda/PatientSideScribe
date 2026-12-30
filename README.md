@@ -6,7 +6,9 @@ task and replay the moment it came up.
 
 **Status: early development, before version 0.1.** The desktop app can record a visit in
 English or Spanish after you confirm that everyone agreed. It saves the audio in
-an encrypted folder. You can list, play, and delete those recordings in the app.
+an encrypted folder. One passphrase opens all your recordings, and a
+[recovery code](#set-up-your-library) lets you replace it if you forget it.
+You can list, play, and delete recordings in the app.
 After you add the [model](#add-the-transcription-model), it can also
 [transcribe](#transcribe-a-recording) a recording on your computer, save the encrypted
 transcript, and play the recording from a line. It also shows one fictional visit. Recording, playback, and
@@ -32,7 +34,7 @@ On Windows, install [LLVM](https://github.com/llvm/llvm-project/releases) too.
 If the build cannot find `libclang`, set `LIBCLANG_PATH` to LLVM's `bin` folder.
 The app uses whisper.cpp to transcribe.
 
-To check playback, consent, model setup, and transcription in a browser, install the headless Chromium browser with
+To check library setup, playback, consent, model setup, and transcription in a browser, install the headless Chromium browser with
 `npx playwright install chromium --only-shell` after `npm ci`.
 Run `npm run test:playback`. The test starts its own local server.
 
@@ -58,11 +60,57 @@ Cargo does not rebuild whisper.cpp for a flag change alone.
 To see the features in your build, run
 `cargo test --manifest-path src-tauri/Cargo.toml --test whisper_native -- --nocapture`.
 
+## Set up your library
+
+Do this once, before your first recording.
+
+1. Under **Your recordings**, type a passphrase of at least 12 characters twice
+   and select **Continue**.
+2. Write the recovery code on paper and keep it somewhere safe. The app shows it only
+   during setup and does not store it.
+3. Select **I wrote it down**, type the code back, and select **Finish setup**.
+
+The passphrase opens your recordings. The recovery code replaces a forgotten passphrase.
+**If you lose both, nobody can open your recordings again.** There is no other way in.
+
+Nothing is saved until you type the code back. If you quit before that, start again and
+write down the new code.
+
+If you have recordings from before the library, each one keeps its own passphrase. The
+recovery code does not open them.
+
+### If you forget your passphrase
+
+1. Select **I forgot my passphrase…** under **Your recordings**.
+2. Type the recovery code and a new passphrase twice, then select **Save new passphrase**.
+3. Unlock the library with the new passphrase.
+
+This replaces one small file. It does not change your recordings, and the recovery code keeps
+working. A backup from before the change still opens with the old passphrase.
+
+### Back up your library
+
+Copy the whole `Patient Side Scribe` folder in your home folder. A backup needs the
+files whose names start with `library-` as well as the `visits` folder. Without
+them, no recording made after setup can be opened, even with the passphrase or the
+recovery code. The files are locked, but anyone who has them can try to guess your passphrase.
+Keep the recovery code on paper, not in the backup.
+
+To restore, quit the app and copy the whole folder back. Do not mix files from two libraries.
+
+| The app says | What to do |
+|---|---|
+| A library key file is missing | Use your recovery code, or copy the `library-` files from a backup. |
+| The recovery file is missing | You can still open recordings, but not make new ones. Copy the `-recovery.age` file from a backup. The app cannot make a new recovery code yet. |
+| Library key files are missing | Copy the `library-` files from a backup. |
+| Some recordings need library key files | Copy the `library-` files from the same backup as the recordings. The app never creates a new library over them. You can delete recordings you do not need. |
+| The files are damaged or do not belong together | Quit the app and move every `library-` file to another folder. Then copy the set from one backup. If only the `.txt` file is wrong, move just that file away and use your recovery code. |
+
 ## Record a visit
 
-1. Select **Record a visit…** and type a passphrase of at least 12 characters
-   twice. Keep it to open the recording. The app does not store
-   it and has no recovery method yet.
+1. Select **Record a visit…**. You do not need your passphrase. If a library
+   file is missing or does not belong with the others, the app does not record, because
+   you might never be able to open the recording.
 2. Ask everyone out loud, including your clinician. Check the box and select
    **Start recording**. To refuse, select **Do not record** or press Escape.
 3. The first time, macOS asks whether the app may use the microphone.
@@ -86,20 +134,33 @@ audio still waiting to be written.
 
 ### Play or delete a recording
 
-1. Find it under **Your recordings**, newest first. The app does not list
+1. Under **Your recordings**, type your passphrase and select **Unlock library**. This
+   opens every recording made since you set up the library.
+2. Find the recording, newest first, and select **Open**. The date and length shown
+   before that are estimates from file dates and names. The app does not list
    recordings while it records.
-2. Select **Unlock…** and type the passphrase you chose for that recording.
-   The date and length shown before that are estimates from file dates and names.
 3. Select **Play**. Playback never starts by itself. Move with the slider or
    the 10-second buttons.
-4. Select **Lock recording** when you are done. The app also locks it when you
-   unlock another one, start recording, reload or close the window, or delete it.
-   It also locks after 5 minutes without playback or use of the playback controls.
-   Time the computer spends asleep counts.
+4. Select **Close recording** to go back to the list, or **Lock library** when you are done.
 
-To delete it, unlock it, select **Delete recording…**, and confirm. The app deletes
-the recording files, the transcript, unfinished files, and Finder’s hidden metadata file
-if present. It refuses to delete a folder containing unexpected items.
+The library also locks when you start recording, reload or close the window, or quit. It
+locks itself after 5 minutes without playback or use of the playback controls.
+Time the computer spends asleep counts. Locking removes the open recording and its
+transcript from the window and drops the key from memory.
+
+An older recording has its own passphrase. Select **Unlock…** next to it and type the
+one you chose for it. It locks again when you close it.
+
+To delete an open recording, select **Delete recording…** and confirm. If a recording
+will not open, select **Delete without opening…** and confirm. The app cannot check what is
+inside, so look at the date first. You do not need a passphrase, just as you would not
+need one to delete the folder yourself.
+
+The app deletes the recording files, the transcript, unfinished files, and Finder’s
+hidden metadata file if present. It refuses to delete a folder containing unexpected
+items, or a recording that is being recorded, played, or transcribed, also in another
+window of the app.
+
 Recordings require a local filesystem that supports file locking.
 On Apple devices, the filesystem must also support exclusive renames
 (`RENAME_EXCL`) so the app can save files without overwriting existing ones.
@@ -115,12 +176,22 @@ the audio stay in the Rust side of the app, and the interface receives neither.
 
 ### Where recordings are stored
 
-Each recording is a folder with a random name under
-`Patient Side Scribe/visits` in your home folder.
+Everything is in the `Patient Side Scribe` folder in your home folder.
 
 | File | Contents |
 |---|---|
-| `key.age` | The key for this recording, locked with your passphrase |
+| `library-….txt` | The library’s public key, which locks new recordings. It cannot open them. |
+| `library-…-passphrase.age` | The library’s private key, locked with your passphrase |
+| `library-…-recovery.age` | The same private key, locked with your recovery code |
+| `library.lock` | An empty file that keeps two windows of the app from changing the library at once. A backup does not need it. |
+| `visits` | One folder with a random name for each recording |
+
+The three `library-` files of one library share the same 16 characters in their names.
+Each recording's folder holds these files:
+
+| File | Contents |
+|---|---|
+| `key.age` | The key for this recording, locked with the library's public key. In older recordings, it is locked with the recording's own passphrase. |
 | `visit.age` | Profile ID, visit ID, consent time, and prompt version |
 | `audio-000001.wav.age`, … | Up to five seconds of audio each, in order |
 | `end.age` | How the recording ended and its length. Missing after a crash |
@@ -129,14 +200,15 @@ Each recording is a folder with a random name under
 You can also open the files without the app, with
 [age](https://github.com/FiloSottile/age) 1.3 or newer. On macOS with Homebrew,
 run `brew install age`. Then open Terminal in the recording's folder and run these
-commands. They ask for your passphrase once. This writes **unencrypted audio**
+commands. They ask for your library passphrase once. This writes **unencrypted audio**
 to a new folder in your home directory. Backup software may copy those files.
 
 ```bash
 (
 set -e
 umask 077
-KEY="$(age -d key.age)"
+LIBRARY="$(age -d ../../library-*-passphrase.age)"
+KEY="$(age -d -i <(printf '%s\n' "$LIBRARY") key.age)"
 age -d -i <(printf '%s\n' "$KEY") visit.age
 output="$(mktemp -d "$HOME/visit-audio.XXXXXX")"
 printf 'Audio folder: %s\n' "$output"
@@ -146,36 +218,49 @@ done
 )
 ```
 
+- **With the recovery code:** replace `-passphrase.age` with `-recovery.age`. Type the code
+  in capital letters with its hyphens.
+- **For an older recording:** replace the two lines that start with `LIBRARY=` and `KEY=` with
+  `KEY="$(age -d key.age)"`. Type that recording's own passphrase.
+
 These commands use the file names as they are. They do not check segment order.
 The new WAV files are not encrypted. Anyone who can use your computer can play
 them, and a sync or backup service may copy them. Delete them when you are done.
 
-To read the transcript in Terminal, run this in the same folder. The text may
-remain visible in your terminal history.
+To read the transcript in Terminal, run this in the same folder, with the same changes
+for a recovery code or an older recording. The text stays visible in the Terminal window
+until you clear it.
 
 ```bash
 (
 set -e
-KEY="$(age -d key.age)"
+LIBRARY="$(age -d ../../library-*-passphrase.age)"
+KEY="$(age -d -i <(printf '%s\n' "$LIBRARY") key.age)"
 age -d -i <(printf '%s\n' "$KEY") transcript.age
 )
 ```
 
-If a recording does not unlock, for example because you forgot the passphrase,
-the app cannot delete it.
-Move its folder to the Trash instead. Delete only that folder
-from the Trash when you are ready. Copies
-made by backup software stay. Losing `key.age` makes the whole recording
-unreadable, so keep the folder together if you move it.
+We ran these commands with age 1.4.0 on macOS, using synthetic recordings.
+
+Losing `key.age` makes the whole recording unreadable, so keep the folder together if
+you move it. Copies made by backup software stay after you delete a recording.
 
 ### Limits
 
 - Other people can see when you recorded and about how long from file dates,
   names, and sizes. The contents are encrypted.
-- For new recordings (version 2), the app checks the number inside each encrypted
+- For recordings since version 2 of the format, the app checks the number inside each encrypted
   WAV before playing it. If someone swaps files or copies one over another,
   the app treats the misplaced audio as damaged. Older recordings (version 1)
   still play, but lack this check.
+- Someone who can change files on your computer could replace the library's public key.
+  New recordings would then be locked for that person and not for you. The app
+  refuses to record if the key does not match the file names, but it cannot
+  detect a complete swap until you next unlock the library. The
+  [threat model](docs/threat-model.md) covers this.
+- The app notices a library file that is missing or cut short before it records. It cannot
+  tell whether a locked file has damage inside until you open it. Unlock the library
+  from time to time, and keep a backup.
 - Without an end record after a crash, the app cannot tell whether files are
   missing from the end.
 - The app records the system's default microphone as mono WAV at that
@@ -224,7 +309,7 @@ a file named `import-….part` can stay there until the next import.
 
 ## Transcribe a recording
 
-1. Unlock the recording under **Your recordings**.
+1. Unlock the library under **Your recordings** and open the recording.
 2. Choose the language that people spoke. It does not have to match the interface.
    **Detect English or Spanish** decides again about every 30 seconds and takes longer.
    If you choose the wrong language, the text can come out translated.
@@ -248,7 +333,7 @@ unencrypted. The file holds a format version, the visit ID, the model and its SH
 language you chose, and the lines and gaps with their times. The format can still change
 before version 0.1.
 
-The transcript opens when you unlock the recording and disappears when it locks. You do not
+The transcript opens with the recording and disappears when you close it or the library locks. You do not
 need the model to read it. **Transcribe again** replaces it only when the new transcript is
 ready. Canceling before replacement or a failed transcription leaves the earlier
 file intact. If the app cannot confirm a save, it reopens the file on disk so
@@ -257,13 +342,16 @@ you can check which transcript is there.
 If the app cannot read the transcript, it tells you. You can still play and delete the
 recording. Deleting the recording deletes its transcript too.
 
-If the recording locks before the transcript is ready, transcription stops. The
-recording still locks after 5 minutes unless you play it or use the controls, so play
-it during a long transcription.
+Transcription continues if the library locks itself after 5 minutes or if you close the
+recording. The app then keeps only that recording's key, saves the finished transcript
+encrypted, and shows none of its text until you unlock the library. The list under **Your recordings**
+shows the progress and lets you cancel.
 
-Starting a recording also stops transcription. The app drops the recording's key at once.
-The model can take a few more seconds to finish its current step and free its memory.
-Until then, the app says that the model is in use.
+Transcription stops if you lock the library, start a recording, or quit. For an older recording
+with its own passphrase, it also stops if you close that recording or open another. The app drops
+the recording's key at once. The model can take a few more seconds to finish its current step and
+free its memory. Until then, the app says that the model is in use. To retry, open the recording
+and select **Transcribe** again.
 
 Loading the model checks all 1.6 GB again and briefly holds two copies in memory.
 Expect the app to use almost 4 GB at that moment. We have not tested a computer
@@ -278,7 +366,8 @@ with 8 GB.
    to remove the file.
 
 You need the passphrase to reopen the copy. You can still delete it.
-The app does not store the passphrase and has no recovery method yet.
+The app does not store the passphrase. Your library's passphrase and recovery code
+do not open this copy.
 
 The copy is one file, `visit.age`, in a folder named with a fixed ID under
 `Patient Side Scribe/visits` in your home folder. The app creates the folder

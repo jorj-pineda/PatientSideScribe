@@ -2,8 +2,9 @@
 
 **Current target: version 0.1 for macOS and Windows.** Recording, playback, and
 deletion work with synthetic audio. The app can transcribe a saved visit, save the
-encrypted transcript, and play the recording from a line. Next, record with real
-microphones and finish step 2.
+encrypted transcript, and play the recording from a line. One library passphrase opens
+every new recording. Next, record with real microphones, finish the model comparison
+in step 2, and confirm step 3 in CI.
 
 ## Version 0.1
 
@@ -109,9 +110,15 @@ until step 3 is complete.
       [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52834372618)
       for [pull request 59](https://github.com/jorj-pineda/PatientSideScribe/pull/59)
       on December 30, 2026.
-- [ ] Save an encrypted transcript with a format version, the model, the language
+- [x] Save an encrypted transcript with a format version, the model, the language
       setting, and the visit ID. Extend deletion to the transcript and its partial files.
-- [ ] Reopen the transcript and select a line to play it.
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52842509252)
+      for [pull request 60](https://github.com/jorj-pineda/PatientSideScribe/pull/60)
+      on December 30, 2026.
+- [x] Reopen the transcript and select a line to play it.
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52842509252)
+      for [pull request 60](https://github.com/jorj-pineda/PatientSideScribe/pull/60)
+      on December 30, 2026.
 
 **Ready when** a saved synthetic visit in either language can be transcribed
 offline, reopened, played from a line, and deleted on both platforms.
@@ -120,6 +127,10 @@ offline, reopened, played from a line, and deleted on both platforms.
 
 One library key replaces the passphrase for each recording. The patient types
 nothing secret at the appointment. Fresh consent is still required every time.
+
+All items below are built and pass their tests with synthetic visits on a MacBook Pro
+(M1 Pro, macOS 26.7.3) on December 30, 2026. They stay open until the same tests pass
+on Windows in CI. Nobody has tried them in the installed app yet.
 
 - [ ] Create one library identity at first use. Save its private half twice,
       once locked with the passphrase and once with a random recovery code of
@@ -134,7 +145,7 @@ nothing secret at the appointment. Fresh consent is still required every time.
       together. Refuse to record if they do not. Test a partial restore. At
       unlock, check that the public key matches the private key. A deliberately
       swapped public key cannot be detected before unlock, so list that risk in
-      the threat model.
+      the [threat model](docs/threat-model.md).
 - [ ] Allow first-time setup when only version 1 and 2 visits exist. If any visit
       needs a missing library key, or its format is unknown, stop and explain how
       to restore the files. Never create a new library over them.
@@ -178,7 +189,7 @@ canceling or failing at any stage loses no audio.
 
 ### Step 5. Release
 
-- [ ] Write a one-page threat model. Cover stolen files, synced copies, visible
+- [ ] Finish the one-page [threat model](docs/threat-model.md). It covers the library key. Add stolen files, synced copies, visible
       dates and lengths, malware, lost secrets, model files, and native code.
 - [ ] Audit Rust and npm dependencies in CI.
 - [ ] Watch the installed app and all its child processes, including WebView2,
