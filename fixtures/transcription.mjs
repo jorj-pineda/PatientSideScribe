@@ -91,7 +91,7 @@ export const transcriptionChecks = cases.map(labels => page => checkTranscriptio
 
 async function checkTranscription(page, labels) {
   const rules = await readFile(new URL("../AGENTS.md", import.meta.url), "utf8");
-  const quoted = rules.replace(/\n\s*> ?/g, " ");
+  const quoted = rules.replace(/\r?\n\s*> ?/g, " ");
   assert.ok(quoted.includes(labels.warning), "not the agreed warning");
 
   await page.addInitScript(id => {
