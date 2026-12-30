@@ -68,3 +68,53 @@ and none reached the token ceiling. The response file had SHA-256
 before joining it to the scripts. I verified every WAV against the
 earlier input hash. A separate randomized listening page embeds the
 same WAVs without answer labels. No human responses were collected.
+
+## Second blind AI pass through Skydive
+
+Jorge reported that Skydive transcribed all 156 clips without seeing the
+scripts or expected answers. **Human validation remains outstanding.**
+The first listener above was Qwen. Both AI passes used the same audio.
+
+| Skydive check | English | Mexican Spanish |
+|---|---:|---:|
+| Exact medication name | 69/72 | 66/72 |
+| Both escitalopram and citalopram correct | 12/12 | 7/12 |
+| Both duloxetine and fluoxetine correct (duloxetina and fluoxetina in Spanish) | 9/12 | 11/12 |
+| Dose and no extra number | 72/72 | 72/72 |
+| Expected negation on negative scripts | 35/36 | 36/36 |
+| Ordinary sentence matched after normalization | 6/6 | 6/6 |
+
+Each pair requires two correct names at the same voice, rate and wording.
+All nine name misses contained a different tracked medicine. The three
+English misses changed duloxetine to fluoxetine. In Spanish, four changed
+escitalopram to citalopram, one reversed that substitution and one
+changed fluoxetina to duloxetina. Clip 118 included an uncertainty
+marker and a substitution. It counts as one miss.
+
+**Six of the eight adapted Turbo substitutions were distinguishable to
+Skydive.** It matched the English script on clip 4 and the Spanish scripts
+on clips 62, 108, 137, 148 and 151. On clips 12 and 142, both systems
+returned citalopram for scripted escitalopram. Both clips used the slower
+Spanish card sentence with different voices. Shared errors alone cannot
+show whether the voice mispronounced the name.
+
+Clip 114 passed the name and dose checks but reversed the meaning.
+Skydive returned “I'll write” for “I did not write.” Both Turbo versions
+and Qwen preserved the negation. No affirmative medication clip gained
+a tracked negation. No ordinary control gained a tracked medication.
+
+### Verification and next step
+
+On MacBookPro18,3 running macOS 26.7.3, the local scorer checked the
+set ID, all 156 unique answers and playback flags, randomized order and
+SHA-256 hashes of the embedded WAVs against the original clips. The
+Skydive export had SHA-256
+`a0937259e40a921fc59fcc07f005bd7013863a00c67bcf8641c0e24aac10d902`.
+Clip numbers here start at 1 in that page's order. These checks verify
+the file mapping. They cannot verify the listener's internal process.
+
+Keep the scripts and scores hidden from fresh bilingual human listeners.
+Use a new shuffle of the full set and collect answers before reviewing
+the shared substitutions and negation error. Keep the benchmark and
+model choice unchanged pending that check. These short, repeated
+sentences cannot establish accuracy on a visit.
