@@ -196,6 +196,7 @@ fn transcribe<R: Recognizer>(
     report(0);
     let mut entries = Vec::new();
     for window in Windows::new(audio) {
+        task.keep_going()?;
         let done = match window? {
             Window::Gap(gap) => {
                 entries.push(Entry::Gap {
@@ -307,7 +308,8 @@ impl<I: Iterator<Item = Result<Part, SpeechError>>> Iterator for Windows<I> {
 /// Avoids cutting through a word. The latest of equally quiet moments wins.
 fn quietest_moment(samples: &[f32]) -> usize {
     let energy = |at: &usize| -> f32 { samples[*at..at + CUT_STEP].iter().map(|s| s * s).sum() };
-    (samples.len() - CUT_RANGE..samples.len())
+    // Leave at least 100 ms for Whisper even when only one extra sample follows.
+    (samples.len() - CUT_RANGE..samples.len() - CUT_STEP)
         .step_by(CUT_STEP)
         .rev()
         .min_by(|a, b| energy(a).total_cmp(&energy(b)))
@@ -365,6 +367,16 @@ mod tests {
         assert_eq!(position, run.len());
         assert_eq!(lengths[0], 27 * SECOND + CUT_STEP / 2);
         assert!(lengths.iter().all(|length| *length <= 30 * SECOND));
+    }
+
+    #[test]
+    fn a_cut_never_leaves_a_tail_too_short_for_whisper() {
+        let run = vec![0.25; WINDOW + 1];
+        let chunks = windows(blocks(0, &run));
+        assert_eq!(chunks.len(), 2);
+        assert!(
+            matches!(&chunks[1], Window::Audio { samples, .. } if samples.len() >= SECOND / 10)
+        );
     }
 
     #[test]
