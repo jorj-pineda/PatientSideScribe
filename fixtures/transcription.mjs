@@ -156,7 +156,14 @@ async function checkTranscription(page, labels) {
           window.reads += 1;
           return;
         }
-        if (command === "transcription_status") return window.job;
+        if (command === "transcription_status") {
+          if (window.finishOnStatus) {
+            window.saved = window.finishOnStatus;
+            window.finishOnStatus = null;
+            window.job = { state: "done" };
+          }
+          return window.job;
+        }
         if (command === "saved_transcript") {
           // Holds the answer until the test lets it go.
           if (window.holdSaved) await window.holdSaved;
@@ -357,6 +364,14 @@ async function checkTranscription(page, labels) {
   await close();
   await panel.waitFor({ state: "detached" });
   assert.equal(await line.count(), 0);
+
+  // The worker publishes its replacement just as the patient reopens.
+  await save({ state: "none" });
+  await page.evaluate(next => (window.finishOnStatus = next), ready(entries));
+  await opener.click();
+  await line.waitFor();
+  await close();
+  await panel.waitFor({ state: "detached" });
 
   // An answer that arrives after locking shows nothing.
   await page.evaluate(() => {

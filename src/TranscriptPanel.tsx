@@ -63,33 +63,23 @@ export function TranscriptPanel({
     }
   }, [busy]);
 
+  // Check the job first. If it finished while the visit was closed, reading
+  // the file before the status could leave the previous transcript on screen.
   useEffect(() => {
     let disposed = false;
-    savedTranscript(visitId).then(
-      (found) => {
-        if (!disposed) setSaved(found);
-      },
-      (error) => {
+    async function reopen() {
+      try {
+        const job = await transcriptionStatus(visitId);
+        if (disposed) return;
+        const found = await savedTranscript(visitId);
+        if (disposed) return;
+        setSaved(found);
+        if (job && job.state !== "done") setWork(job);
+      } catch (error) {
         if (!disposed) onSessionError(error);
-      },
-    );
-    return () => {
-      disposed = true;
-    };
-  }, [visitId]);
-
-  // It may have kept running while the visit was closed or the library locked.
-  useEffect(() => {
-    let disposed = false;
-    transcriptionStatus(visitId).then(
-      (found) => {
-        if (disposed || !found || found.state === "done") return;
-        setWork((current) => (current.state === "idle" ? found : current));
-      },
-      (error) => {
-        if (!disposed) onSessionError(error);
-      },
-    );
+      }
+    }
+    void reopen();
     return () => {
       disposed = true;
     };
