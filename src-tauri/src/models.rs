@@ -1,10 +1,10 @@
 //! The one Whisper model the app accepts, kept in the app's local data folder
 //! and away from visits. A file there proves nothing by itself, so every use
-//! goes through `Task::open_verified`.
+//! goes through `Task::read_verified`.
 
 use std::{
     fs::{self, File},
-    io::{self, Read, Seek, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     time::Duration,
@@ -150,7 +150,7 @@ impl ModelStore {
         }
     }
 
-    /// Says nothing about the contents. Use `Task::open_verified` for that.
+    /// Says nothing about the contents. Use `Task::read_verified` for that.
     pub fn is_present(&self, data: &Path) -> Result<bool, ModelError> {
         Ok(self.spec.find(data)?.is_some())
     }
@@ -294,17 +294,15 @@ impl Task {
         Ok(())
     }
 
-    /// Checks every byte of the installed model, then returns that same open
-    /// file, ready to read from the start.
-    pub fn open_verified(&self, data: &Path) -> Result<File, ModelError> {
+    /// Copies the installed model to `to` and checks those same bytes. Until this
+    /// succeeds, nothing in `to` can be trusted. Once it does, a later change to
+    /// the file no longer matters.
+    pub fn read_verified(&self, data: &Path, to: &mut impl Write) -> Result<(), ModelError> {
         let path = self.spec.find(data)?.ok_or(ModelError::NotInstalled)?;
-        let mut file = File::open(path)?;
-        match self.copy(&mut file, &mut io::sink(), ModelError::Storage)? {
-            Contents::Pinned => {}
-            Contents::TooShort | Contents::Different => return Err(ModelError::Changed),
+        match self.copy(&mut File::open(path)?, to, ModelError::Storage)? {
+            Contents::Pinned => Ok(()),
+            Contents::TooShort | Contents::Different => Err(ModelError::Changed),
         }
-        file.rewind()?;
-        Ok(file)
     }
 
     /// Stops as soon as the input is longer than the pinned model.
@@ -427,7 +425,7 @@ mod tests {
         }
 
         fn verify(&self) -> Result<(), ModelError> {
-            self.begin().open_verified(&self.data()).map(drop)
+            self.begin().read_verified(&self.data(), &mut io::sink())
         }
 
         /// Puts a file in place without the import checks.
@@ -479,14 +477,13 @@ mod tests {
     }
 
     #[test]
-    fn a_verified_model_opens_at_its_first_byte() {
+    fn a_verified_model_is_read_in_full() {
         let fixture = Fixture::new();
         fixture.place(&model_bytes());
-        let mut opened = Vec::new();
+        let mut read = Vec::new();
         let task = fixture.begin();
-        let mut file = task.open_verified(&fixture.data()).unwrap();
-        file.read_to_end(&mut opened).unwrap();
-        assert!(opened == model_bytes());
+        task.read_verified(&fixture.data(), &mut read).unwrap();
+        assert!(read == model_bytes());
     }
 
     #[test]
@@ -640,8 +637,8 @@ mod tests {
         fixture.place(&model_bytes());
         let task = fixture.begin();
         fixture.store.interrupt(ModelError::Canceled);
-        let result = task.open_verified(&fixture.data());
-        assert_eq!(result.map(drop), Err(ModelError::Canceled));
+        let result = task.read_verified(&fixture.data(), &mut io::sink());
+        assert_eq!(result, Err(ModelError::Canceled));
     }
 
     #[test]
@@ -754,18 +751,15 @@ mod tests {
 
         let task = store.begin(|| false).unwrap();
         task.import(data.path(), &source).unwrap();
-        let mut magic = [0; 4];
-        let mut file = task.open_verified(data.path()).unwrap();
-        file.read_exact(&mut magic).unwrap();
-        assert_eq!(u32::from_le_bytes(magic), 0x6767_6d6c, "not a ggml file");
+        let recheck = || task.read_verified(data.path(), &mut io::sink());
+        assert_eq!(recheck(), Ok(()));
         assert_eq!(fs::read_dir(data.path().join(FOLDER)).unwrap().count(), 1);
 
         let installed = data.path().join(FOLDER).join(&store.spec.file);
         let mut changed = fs::OpenOptions::new().write(true).open(installed).unwrap();
-        changed.seek(io::SeekFrom::Start(800_000_000)).unwrap();
+        io::Seek::seek(&mut changed, io::SeekFrom::Start(800_000_000)).unwrap();
         changed.write_all(b"changed").unwrap();
-        let recheck = task.open_verified(data.path());
-        assert_eq!(recheck.map(drop), Err(ModelError::Changed));
+        assert_eq!(recheck(), Err(ModelError::Changed));
         assert_eq!(stat(&source), before);
     }
 }

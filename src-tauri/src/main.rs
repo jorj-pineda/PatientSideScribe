@@ -21,7 +21,10 @@ mod speaker;
 mod speech_audio;
 mod visit_folder;
 
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use consent::{AttemptId, Confirmation, ConsentPrompt};
 use library::Library;
@@ -286,7 +289,7 @@ async fn verify_model(
 ) -> Result<(), ModelError> {
     let data = model_data(&app)?;
     let task = models.begin(|| recorder.is_active())?;
-    tauri::async_runtime::spawn_blocking(move || task.open_verified(&data).map(drop))
+    tauri::async_runtime::spawn_blocking(move || task.read_verified(&data, &mut io::sink()))
         .await
         .map_err(|_| ModelError::Storage)?
 }
