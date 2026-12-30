@@ -2,7 +2,7 @@
 
 Can an independent audio model distinguish the names in the
 [pronunciation study](pronunciation.md)? This is an AI transcription
-check. Human listening remains open.
+check. Jorge accepted the Skydive pass below for this set.
 
 ## Protocol
 
@@ -72,7 +72,7 @@ same WAVs without answer labels. No human responses were collected.
 ## Second blind AI pass through Skydive
 
 Jorge reported that Skydive transcribed all 156 clips without seeing the
-scripts or expected answers. **Human validation remains outstanding.**
+scripts or expected answers. No human listener participated.
 The first listener above was Qwen. Both AI passes used the same audio.
 
 | Skydive check | English | Mexican Spanish |
@@ -113,8 +113,7 @@ Skydive export had SHA-256
 Clip numbers here start at 1 in that page's order. These checks verify
 the file mapping. They cannot verify the listener's internal process.
 
-Keep the scripts and scores hidden from fresh bilingual human listeners.
-Use a new shuffle of the full set and collect answers before reviewing
-the shared substitutions and negation error. Keep the benchmark and
-model choice unchanged pending that check. These short, repeated
-sentences cannot establish accuracy on a visit.
+Jorge accepted this AI pass as the listening check for these 156 clips.
+Development can continue without a human replay of this set. The short,
+repeated sentences cannot establish accuracy on a visit. Turbo remains
+under evaluation against the existing English and Mexican Spanish targets.
