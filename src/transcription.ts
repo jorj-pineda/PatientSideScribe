@@ -57,5 +57,9 @@ export const transcriptionStatus = (visitId: string) =>
 export const cancelTranscription = (visitId: string) =>
   invoke<TranscriptionStatus | null>("cancel_transcription", { visitId });
 
+/** Keeps the library open, as using the player does. */
+export const transcriptUsed = (visitId: string) =>
+  invoke<void>("transcript_used", { visitId });
+
 export const savedTranscript = (visitId: string) =>
   invoke<SavedTranscript>("saved_transcript", { visitId });

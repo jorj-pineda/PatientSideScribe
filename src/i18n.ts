@@ -316,7 +316,7 @@ export const messages: Record<Language, Messages> = {
       unlock: "Unlock library",
       forgot: "I forgot my passphrase…",
       unlockedAbout:
-        "Your library is unlocked. It locks itself after 5 minutes unless you play a recording or use its playback controls. If you lock it yourself, transcription stops.",
+        "Your library is unlocked. It locks itself after 5 minutes unless you play a recording, use its playback controls, or read its transcript. If you lock it yourself, transcription stops.",
       lock: "Lock library",
       resetTitle: "Choose a new passphrase",
       resetAbout:
@@ -500,16 +500,18 @@ export const messages: Record<Language, Messages> = {
       playHint: "Select a line to play the recording from there.",
       playLine: (time) => `Play ${time}`,
       errors: {
-        locked: "The recording was locked, so transcription stopped.",
+        locked:
+          "Transcription stopped because the recording was locked. The recording was not changed. To try again, open it and transcribe it.",
         noAudio: "This recording has no audio that the app can read.",
         outOfMemory: "There is not enough free memory. Close other apps, then try again.",
         failed: "Transcription failed. The recording was not changed. Try again.",
         notSaved:
           "The app could not confirm that the transcript was saved. The recording was not changed. Check the free disk space and folder permissions, then try again.",
         recording:
-          "Recording comes first, so transcription stopped. Try again after you finish recording.",
+          "Transcription stopped because you started a new recording. When you finish recording, open this one and transcribe it again.",
         busy: "The app is still using the model. Try again in a moment.",
-        canceled: "Transcription canceled. The recording was not changed.",
+        canceled:
+          "Transcription canceled. The recording was not changed. You can transcribe it again whenever you want.",
         notInstalled: "Import the model under “Transcription model” first.",
         changed:
           "The saved model is damaged or was changed. Replace it under “Transcription model,” then try again.",
@@ -668,7 +670,7 @@ export const messages: Record<Language, Messages> = {
       unlock: "Desbloquear biblioteca",
       forgot: "Olvidé mi frase de contraseña…",
       unlockedAbout:
-        "Su biblioteca está desbloqueada. Si en 5 minutos no reproduce una grabación ni usa los controles de reproducción, se bloquea sola. Si usted la bloquea, la transcripción se detiene.",
+        "Su biblioteca está desbloqueada. Si en 5 minutos no reproduce una grabación, no usa los controles de reproducción ni lee una transcripción, se bloquea sola. Si usted la bloquea, la transcripción se detiene.",
       lock: "Bloquear biblioteca",
       resetTitle: "Elija una nueva frase de contraseña",
       resetAbout:
@@ -860,7 +862,8 @@ export const messages: Record<Language, Messages> = {
       playHint: "Elija una línea para reproducir la grabación desde ahí.",
       playLine: (time) => `Reproducir ${time}`,
       errors: {
-        locked: "La grabación se bloqueó, así que se detuvo la transcripción.",
+        locked:
+          "La transcripción se detuvo porque la grabación se bloqueó. La grabación no cambió. Para intentarlo de nuevo, ábrala y transcríbala.",
         noAudio: "La grabación no tiene audio que la aplicación pueda leer.",
         outOfMemory:
           "No hay suficiente memoria libre. Cierre otras aplicaciones e inténtelo de nuevo.",
@@ -868,9 +871,10 @@ export const messages: Record<Language, Messages> = {
         notSaved:
           "No se pudo confirmar que se guardó la transcripción. La grabación no cambió. Revise el espacio libre y los permisos de la carpeta e inténtelo de nuevo.",
         recording:
-          "La grabación tiene prioridad, así que se detuvo la transcripción. Cuando termine de grabar, inténtelo de nuevo.",
+          "La transcripción se detuvo porque empezó otra grabación. Cuando termine de grabar, abra esta y transcríbala de nuevo.",
         busy: "La aplicación todavía está usando el modelo. Inténtelo de nuevo en un momento.",
-        canceled: "Transcripción cancelada. La grabación no cambió.",
+        canceled:
+          "Transcripción cancelada. La grabación no cambió. Puede transcribirla de nuevo cuando quiera.",
         notInstalled: "Primero importe el modelo en «Modelo de transcripción».",
         changed:
           "El modelo guardado está dañado o cambió. Reemplácelo en «Modelo de transcripción» e inténtelo de nuevo.",

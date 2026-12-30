@@ -492,6 +492,14 @@ impl Library {
         }
     }
 
+    /// Counts as activity. Too late once the visit has locked.
+    pub fn keep_open(&self, id: &VisitId) -> Result<(), LibraryError> {
+        let mut state = self.shared.state_after_expiry();
+        state.player(id)?;
+        self.session(&mut state)?;
+        Ok(())
+    }
+
     pub fn status(&self, id: &VisitId) -> Result<Playback, LibraryError> {
         Ok(self.shared.state_after_expiry().player(id)?.status())
     }
@@ -1270,6 +1278,23 @@ mod tests {
         assert_eq!(rig.status(), Ok(Playback::Paused { position_ms: 2000 }));
         rig.clock.advance(MINUTE);
         assert_eq!(rig.status(), Err(LibraryError::Locked));
+    }
+
+    #[test]
+    fn reading_the_transcript_keeps_the_visit_open_until_it_locks() {
+        let rig = Rig::unlocked();
+        for _ in 0..2 {
+            rig.clock.advance(4 * MINUTE);
+            rig.library.keep_open(&id(ID)).unwrap();
+        }
+        rig.clock.advance(5 * MINUTE);
+        let late = rig.library.keep_open(&id(ID));
+        assert_eq!(late, Err(LibraryError::Locked));
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+
+        rig.unlock(ID).unwrap();
+        let other = rig.library.keep_open(&id(OTHER_ID));
+        assert_eq!(other, Err(LibraryError::Locked));
     }
 
     #[test]

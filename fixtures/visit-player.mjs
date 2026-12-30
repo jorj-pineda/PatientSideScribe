@@ -4,7 +4,7 @@ import { createServer } from "vite";
 import { checkLibraryKey } from "./library-key.mjs";
 import { checkModelSetup } from "./model-setup.mjs";
 import { checkRecordingConsent } from "./recording-consent.mjs";
-import { checkTranscription } from "./transcription.mjs";
+import { transcriptionChecks } from "./transcription.mjs";
 
 const server = await createServer({ server: { port: 0, hmr: false } });
 let browser;
@@ -31,7 +31,12 @@ try {
   assert.equal(await player.locator("output").textContent(), "Passed");
   assert.equal(errors.length, 0);
   console.log("Visit player seek regression passed");
-  const checks = [checkRecordingConsent, checkModelSetup, checkTranscription, checkLibraryKey];
+  const checks = [
+    checkRecordingConsent,
+    checkModelSetup,
+    ...transcriptionChecks,
+    checkLibraryKey,
+  ];
   await Promise.all(checks.map(async check => check(await newPage())));
   assert.equal(errors.length, 0);
 } finally {

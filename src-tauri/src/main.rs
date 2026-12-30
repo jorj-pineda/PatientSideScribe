@@ -100,6 +100,7 @@ fn main() -> tauri::Result<()> {
             transcription_status,
             cancel_transcription,
             saved_transcript,
+            transcript_used,
             has_model,
             import_model,
             verify_model,
@@ -329,6 +330,12 @@ fn playback_status(
     visit_id: VisitId,
 ) -> Result<Playback, LibraryError> {
     library.status(&visit_id)
+}
+
+/// Reading the transcript, which only the interface can see.
+#[tauri::command(async)]
+fn transcript_used(library: State<'_, Library>, visit_id: VisitId) -> Result<(), LibraryError> {
+    library.keep_open(&visit_id)
 }
 
 #[tauri::command(async)]
