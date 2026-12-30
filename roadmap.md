@@ -128,34 +128,34 @@ offline, reopened, played from a line, and deleted on both platforms.
 One library key replaces the passphrase for each recording. The patient types
 nothing secret at the appointment. Fresh consent is still required every time.
 
-All items below are built and pass their tests with synthetic visits on a MacBook Pro
-(M1 Pro, macOS 26.7.3) on December 30, 2026. They stay open until the same tests pass
-on Windows in CI. Nobody has tried them in the installed app yet.
+Synthetic tests passed on a MacBook Pro (M1 Pro, macOS 26.7.3) and in
+[macOS and Windows CI](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52851735179)
+at `53aabbc`. The installed-app walkthrough is still outstanding.
 
-- [ ] Create one library identity at first use. Save its private half twice,
+- [x] Create one library identity at first use. Save its private half twice,
       once locked with the passphrase and once with a random recovery code of
       at least 128 bits. `age` needs a separate file for each. Keep these files in
       `Patient Side Scribe` beside `visits`, so one folder backs up everything.
-- [ ] Ask the patient to write down the recovery code and enter it once before
+- [x] Ask the patient to write down the recovery code and enter it once before
       the first recording. Explain that losing both secrets is permanent.
-- [ ] Give each new visit its own key, locked to the library's public key.
-- [ ] Reset the passphrase with the recovery code without rewriting visits.
+- [x] Give each new visit its own key, locked to the library's public key.
+- [x] Reset the passphrase with the recovery code without rewriting visits.
       Test a reset interrupted at each write.
-- [ ] Before recording, check that the library files are present and belong
+- [x] Before recording, check that the library files are present and belong
       together. Refuse to record if they do not. Test a partial restore. At
       unlock, check that the public key matches the private key. A deliberately
       swapped public key cannot be detected before unlock, so list that risk in
       the [threat model](docs/threat-model.md).
-- [ ] Allow first-time setup when only version 1 and 2 visits exist. If any visit
+- [x] Allow first-time setup when only version 1 and 2 visits exist. If any visit
       needs a missing library key, or its format is unknown, stop and explain how
       to restore the files. Never create a new library over them.
-- [ ] Keep version 1 and 2 visits readable with their own passphrases. Do not
+- [x] Keep version 1 and 2 visits readable with their own passphrases. Do not
       build a migration.
-- [ ] Let the patient delete a visit that will not unlock, after a separate
+- [x] Let the patient delete a visit that will not unlock, after a separate
       confirmation. Refuse if the visit is being recorded, played, or transcribed,
       including by another copy of the app. Keep the existing checks for links,
       unexpected items, and replaced folders.
-- [ ] Document that a backup needs the library key files as well as the visits,
+- [x] Document that a backup needs the library key files as well as the visits,
       and update the instructions for opening a recording without the app.
 
 **Ready when** a patient can record without typing a passphrase, and can recover
