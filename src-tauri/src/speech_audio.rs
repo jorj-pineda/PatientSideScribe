@@ -268,7 +268,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        saved_visits::synthetic::{damage, end_json, id, wav, Writer, ID, PASSPHRASE},
+        saved_visits::synthetic::{self, damage, end_json, wav, Writer, ID},
         visit_folder::{audio_file, END_FILE, SEGMENT_SECONDS},
     };
 
@@ -330,7 +330,7 @@ mod tests {
     }
 
     fn unlock_named(home: &Path, name: &str) -> Arc<UnlockedVisit> {
-        Arc::new(UnlockedVisit::unlock(home, &id(name), PASSPHRASE.into()).unwrap())
+        Arc::new(synthetic::unlock(home, name).unwrap())
     }
 
     fn stream(visit: &Arc<UnlockedVisit>) -> Result<SpeechAudio, SpeechError> {
@@ -469,11 +469,17 @@ mod tests {
 
     #[test]
     fn a_misplaced_numbered_segment_leaves_later_audio_at_its_recorded_time() {
-        use crate::{consent::confirmed_receipt, visit_folder::VisitFolder};
+        use crate::{
+            consent::confirmed_receipt, library_key::synthetic::LIBRARY, visit_folder::VisitFolder,
+        };
 
         let home = tempdir().unwrap();
-        let mut recording =
-            VisitFolder::create(home.path(), PASSPHRASE.into(), &confirmed_receipt()).unwrap();
+        let mut recording = VisitFolder::create(
+            home.path(),
+            &LIBRARY.identity.to_public(),
+            &confirmed_receipt(),
+        )
+        .unwrap();
         let folder = recording.path().to_owned();
         let rate = 44_100;
         let full = tone(rate, 440.0, segment_length(rate));

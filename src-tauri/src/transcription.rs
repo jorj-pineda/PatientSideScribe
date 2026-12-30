@@ -1,10 +1,10 @@
 //! Turns one unlocked visit into text on its own thread and saves it, encrypted,
 //! with the visit.
 //!
-//! The thread never touches the library or its lock. It borrows the visit for
-//! one read at a time and reports to a `Job`. It saves only while it holds that
-//! job's status, so once the library has dropped the `Job`, the thread has no
-//! key and writes nothing.
+//! The `Job` holds the key for that one visit until the work ends, so it can go
+//! on after the library locks. The thread borrows the visit for one read at a
+//! time. It saves only while it holds the job's progress, so once the library
+//! has dropped the `Job`, the thread has no key and writes nothing.
 
 use std::{
     iter::Peekable,
@@ -130,7 +130,13 @@ pub trait Recognizer {
 /// write, so nothing changes in the visit's folder afterward.
 pub struct Job {
     stopper: Stopper,
-    status: Arc<Mutex<Status>>,
+    progress: Arc<Mutex<Progress>>,
+}
+
+struct Progress {
+    status: Status,
+    /// Gone as soon as the work ends, and the key with it.
+    visit: Option<Arc<UnlockedVisit>>,
 }
 
 impl Drop for Job {
@@ -143,32 +149,36 @@ impl Job {
     /// Returns at once. The work holds `task` until the model is out of memory,
     /// so two models are never loaded together.
     pub fn start<R: Recognizer>(
-        visit: Weak<UnlockedVisit>,
+        visit: Arc<UnlockedVisit>,
         task: Task,
         language: SpokenLanguage,
         load: impl FnOnce(&Task) -> Result<R, TranscriptionError> + Send + 'static,
     ) -> Result<Self, TranscriptionError> {
+        let borrowed = Arc::downgrade(&visit);
         let job = Self {
             stopper: task.stopper(),
-            status: Arc::new(Mutex::new(Status::Loading)),
+            progress: Arc::new(Mutex::new(Progress {
+                status: Status::Loading,
+                visit: Some(visit),
+            })),
         };
-        let status = Arc::downgrade(&job.status);
+        let progress = Arc::downgrade(&job.progress);
         thread::Builder::new()
             .name("transcription".into())
             .spawn(move || {
                 let work = || {
-                    transcribe(visit.clone(), &task, language, load, |percent| {
-                        if let Some(status) = status.upgrade() {
-                            *lock(&status) = Status::Transcribing { percent };
+                    transcribe(borrowed.clone(), &task, language, load, |percent| {
+                        if let Some(progress) = progress.upgrade() {
+                            lock(&progress).status = Status::Transcribing { percent };
                         }
                     })
                 };
                 let result =
                     catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(TranscriptionError::Failed));
-                let Some(status) = status.upgrade() else {
+                let Some(progress) = progress.upgrade() else {
                     return;
                 };
-                let mut status = lock(&status);
+                let mut progress = lock(&progress);
                 let saved = result.and_then(|entries| {
                     task.keep_going()?;
                     let transcript = Transcript {
@@ -176,14 +186,16 @@ impl Job {
                         language,
                         entries,
                     };
-                    let visit = visit.upgrade().ok_or(TranscriptionError::Locked)?;
+                    let visit = progress.visit.as_ref();
                     visit
+                        .ok_or(TranscriptionError::Locked)?
                         .save_transcript(&transcript)
                         .map_err(|_| TranscriptionError::NotSaved)
                 });
                 // Before the interface can offer to start again.
                 drop(task);
-                *status = match saved {
+                progress.visit = None;
+                progress.status = match saved {
                     Ok(()) => Status::Done,
                     Err(error) => Status::Failed { error },
                 };
@@ -193,7 +205,12 @@ impl Job {
     }
 
     pub fn status(&self) -> Status {
-        *lock(&self.status)
+        lock(&self.progress).status
+    }
+
+    /// `None` once the work has ended.
+    pub fn visit(&self) -> Option<Arc<UnlockedVisit>> {
+        lock(&self.progress).visit.clone()
     }
 
     /// Returns the outcome if the work had already ended. Otherwise nothing is
@@ -207,8 +224,8 @@ impl Job {
     }
 }
 
-fn lock(status: &Mutex<Status>) -> MutexGuard<'_, Status> {
-    status.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock(progress: &Mutex<Progress>) -> MutexGuard<'_, Progress> {
+    progress.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn transcribe<R: Recognizer>(

@@ -6,10 +6,12 @@ use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 
 use age::{
-    scrypt,
+    pq, scrypt,
     secrecy::{ExposeSecret, SecretString},
     DecryptError, EncryptError,
 };
@@ -24,6 +26,10 @@ pub const VISITS: [&str; 2] = ["Patient Side Scribe", "visits"];
 /// scrypt with N = 2^18, which needs 256 MiB. Fixed so that a file with an
 /// inflated cost is refused.
 pub const WORK_FACTOR: u8 = 18;
+
+const CHANGE_LOCK_FILE: &str = "library.lock";
+/// Changes under the lock take milliseconds. Deleting a long visit takes longer.
+const CHANGE_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 const MIN_PASSPHRASE_CHARS: usize = 12;
 
@@ -76,6 +82,17 @@ pub fn decrypt_with_passphrase(
     })
 }
 
+/// Reads the contents of an unlocked key file.
+pub fn parse_identity(bytes: Vec<u8>) -> Option<pq::Identity> {
+    // Wiped when dropped, unlike a plain string.
+    let key = SecretString::from(String::from_utf8(bytes).ok()?);
+    key.expose_secret()
+        .lines()
+        .find(|line| !line.starts_with('#'))?
+        .parse()
+        .ok()
+}
+
 /// `Ok(None)` means the file is larger than `limit`.
 pub fn read_limited(file: &File, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
@@ -94,13 +111,60 @@ pub fn entry_is(path: &Path, expected: fn(&fs::Metadata) -> bool) -> Result<bool
     }
 }
 
+/// Walks down from `home` and refuses links on the way.
+pub fn find_folder(home: &Path, folders: &[&str]) -> Result<Option<PathBuf>, PathError> {
+    let mut path = home.to_path_buf();
+    for folder in folders {
+        path.push(folder);
+        if !entry_is(&path, fs::Metadata::is_dir)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(path))
+}
+
+/// Keeps other copies of the app from creating or resetting the library key,
+/// creating a visit, or deleting a locked one at the same time. The operating
+/// system releases it if the app crashes. The empty file stays.
+pub struct ChangeLock(#[allow(dead_code)] File);
+
+impl ChangeLock {
+    /// `None` if another copy of the app does not release it in time.
+    pub fn acquire(home: &Path) -> Result<Option<Self>, PathError> {
+        let path = create_folders(home, &VISITS[..1])?.join(CHANGE_LOCK_FILE);
+        entry_is(&path, fs::Metadata::is_file)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(path)?;
+        let start = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(Self(file))),
+                Err(fs::TryLockError::WouldBlock) if start.elapsed() < CHANGE_LOCK_WAIT => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(fs::TryLockError::WouldBlock) => return Ok(None),
+                Err(fs::TryLockError::Error(_)) => return Err(PathError::Storage),
+            }
+        }
+    }
+}
+
 /// Creates the missing folders on the way down from `home`.
 pub fn create_folders(home: &Path, folders: &[&str]) -> Result<PathBuf, PathError> {
     let mut path = home.to_path_buf();
     for folder in folders {
         path.push(folder);
         if !entry_is(&path, fs::Metadata::is_dir)? {
-            create_folder(&path)?;
+            match create_folder(&path) {
+                // Another copy of the app was faster.
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    entry_is(&path, fs::Metadata::is_dir)?;
+                }
+                created => created?,
+            }
         }
     }
     Ok(path)

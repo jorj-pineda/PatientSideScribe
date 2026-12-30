@@ -1,13 +1,14 @@
 //! One encrypted folder per recording, under a random ID.
 //!
-//! - `key.age` holds the visit's own age identity, locked with the passphrase.
+//! - `key.age` holds the visit's own age identity, locked with the library's
+//!   public key. In versions 1 and 2 it was locked with a passphrase instead.
 //! - `visit.age` holds the profile, visit, and consent record.
 //! - `audio-000001.wav.age` and so on each hold a complete WAV file.
 //! - `end.age` says how the recording ended. It is missing after a crash.
 //! - `transcript.age` holds the latest transcript, if there is one.
 //!
 //! Everything except `key.age` is encrypted to that identity's public half, so
-//! recording needs neither the passphrase nor the secret key in memory. Files
+//! recording keeps no secret in memory once `key.age` is written. Files
 //! are written once and never changed, except that a new transcript replaces
 //! the one before it.
 //!
@@ -30,13 +31,11 @@ use serde::{Deserialize, Serialize};
 use crate::faults;
 use crate::{
     consent::{random_id, ConsentReceipt},
-    private_files::{
-        create_folder, create_folders, encrypt_with_passphrase, write_new, PathError, VISITS,
-    },
+    private_files::{create_folder, create_folders, write_new, ChangeLock, PathError, VISITS},
     recording::Interruption,
 };
 
-pub const VISIT_VERSION: u32 = 2;
+pub const VISIT_VERSION: u32 = 3;
 pub const END_VERSION: u32 = 1;
 
 /// The one patient profile this version supports.
@@ -107,7 +106,7 @@ impl VisitFolder {
     /// Saves the key and the consent record before any audio exists.
     pub fn create(
         home: &Path,
-        passphrase: SecretString,
+        library: &pq::Recipient,
         consent: &ConsentReceipt,
     ) -> Result<Self, PathError> {
         let id = random_id().map_err(|_| PathError::Storage)?;
@@ -116,9 +115,11 @@ impl VisitFolder {
             "# Patient Side Scribe visit key\n{}\n",
             identity.to_string().expose_secret()
         ));
-        let locked_key = encrypt_with_passphrase(passphrase, key.expose_secret().as_bytes())
+        let locked_key = age::encrypt(library, key.expose_secret().as_bytes())
             .map_err(|_| PathError::Storage)?;
 
+        // Until the key file is locked below, nothing else protects the folder.
+        let _change = ChangeLock::acquire(home)?.ok_or(PathError::Storage)?;
         let path = create_folders(home, &VISITS)?.join(&id);
         create_folder(&path)?;
         let mut folder = Self {
@@ -172,8 +173,8 @@ impl VisitFolder {
     pub fn write_segment(&mut self, sample_rate: u32, samples: &[i16]) -> Result<(), PathError> {
         let number = self.segments + 1;
         #[cfg(test)]
-        faults::saving_segment(number);
-        let wav = wav(number, sample_rate, samples).map_err(|_| PathError::Storage)?;
+        faults::saving_part(number);
+        let wav = numbered_wav(number, sample_rate, samples).map_err(|_| PathError::Storage)?;
         self.publish_encrypted(&audio_file(number), &wav)?;
         self.segments = number;
         self.published_samples += samples.len() as u64;
@@ -231,15 +232,28 @@ pub fn publish(
     ciphertext: &[u8],
     existing: Existing,
 ) -> Result<(), PathError> {
+    publish_checked(folder, name, ciphertext, existing, |_| Ok(()))
+}
+
+/// Like `publish`, but `check` sees the complete file first. If it refuses, the
+/// final name does not change.
+pub fn publish_checked(
+    folder: &Path,
+    name: &str,
+    ciphertext: &[u8],
+    existing: Existing,
+    check: impl FnOnce(&Path) -> Result<(), PathError>,
+) -> Result<(), PathError> {
     #[cfg(windows)]
     let folder = &folder.canonicalize()?;
     let partial = folder.join(format!("{name}{PARTIAL_SUFFIX}"));
     write_new(&partial, ciphertext)?;
-    if let Err(error) = rename(&partial, &folder.join(name), existing) {
+    let published =
+        check(&partial).and_then(|()| Ok(rename(&partial, &folder.join(name), existing)?));
+    if published.is_err() {
         let _ = fs::remove_file(&partial);
-        return Err(error.into());
     }
-    Ok(())
+    published
 }
 
 pub fn sync_folder(_folder: &Path) -> Result<(), PathError> {
@@ -321,7 +335,7 @@ pub fn has_segment_number(wav: &[u8], number: u32) -> bool {
         .is_some_and(|chunks| chunks.starts_with(&segment_chunk(number)))
 }
 
-fn wav(number: u32, sample_rate: u32, samples: &[i16]) -> hound::Result<Vec<u8>> {
+pub fn numbered_wav(number: u32, sample_rate: u32, samples: &[i16]) -> hound::Result<Vec<u8>> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate,
