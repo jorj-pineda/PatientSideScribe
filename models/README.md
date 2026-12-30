@@ -38,7 +38,8 @@ PSS_TURBO_MODEL="/path/to/ggml-large-v3-turbo.bin" cargo test \
 
 This test saves two temporary encrypted visits. Each has a synthetic clip, five seconds of
 damaged audio, and a clip in the other language. The test runs the real model through the app's library
-code, locks and deletes a visit during a step, and prints the text. It needs
+code and reads each saved transcript back after locking and unlocking the visit. It also locks
+and deletes a visit during a step, and prints the text. It needs
 two 16 kHz mono WAV files of up to five seconds and about 4 GB of free memory.
 It only reads your files.
 

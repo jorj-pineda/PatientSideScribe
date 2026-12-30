@@ -1,8 +1,9 @@
 # Patient Side Scribe development roadmap
 
 **Current target: version 0.1 for macOS and Windows.** Recording, playback, and
-deletion work with synthetic audio. The app can transcribe a saved visit but cannot
-save the transcript yet. Next, record with real microphones and finish step 2.
+deletion work with synthetic audio. The app can transcribe a saved visit, save the
+encrypted transcript, and play the recording from a line. Next, record with real
+microphones and finish step 2.
 
 ## Version 0.1
 
@@ -98,10 +99,16 @@ until step 3 is complete.
       [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52827775929)
       for [pull request 58](https://github.com/jorj-pineda/PatientSideScribe/pull/58)
       on December 30, 2026.
-- [ ] Skip missing and damaged audio and mark the gap in the transcript. Do not
+- [x] Skip missing and damaged audio and mark the gap in the transcript. Do not
       replace it with silence. Keep later timestamps aligned with playback.
-- [ ] Let the patient choose the spoken language or automatic detection,
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52834372618)
+      for [pull request 59](https://github.com/jorj-pineda/PatientSideScribe/pull/59)
+      on December 30, 2026.
+- [x] Let the patient choose the spoken language or automatic detection,
       separately from the interface language. Keep Whisper's translation off.
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52834372618)
+      for [pull request 59](https://github.com/jorj-pineda/PatientSideScribe/pull/59)
+      on December 30, 2026.
 - [ ] Save an encrypted transcript with a format version, the model, the language
       setting, and the visit ID. Extend deletion to the transcript and its partial files.
 - [ ] Reopen the transcript and select a line to play it.

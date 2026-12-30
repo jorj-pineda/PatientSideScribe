@@ -8,8 +8,8 @@ task and replay the moment it came up.
 English or Spanish after you confirm that everyone agreed. It saves the audio in
 an encrypted folder. You can list, play, and delete those recordings in the app.
 After you add the [model](#add-the-transcription-model), it can also
-[transcribe](#transcribe-a-recording) a recording on your computer, but it cannot save
-the transcript yet. It also shows one fictional visit. Recording, playback, and
+[transcribe](#transcribe-a-recording) a recording on your computer, save the encrypted
+transcript, and play the recording from a line. It also shows one fictional visit. Recording, playback, and
 transcription have been tested only with synthetic audio, so do not rely on the app for
 a real appointment.
 Version 0.1 will support macOS and Windows. Android and iPhone will come later
@@ -98,7 +98,7 @@ audio still waiting to be written.
    Time the computer spends asleep counts.
 
 To delete it, unlock it, select **Delete recording…**, and confirm. The app deletes
-the recording files, unfinished segments, and Finder’s hidden metadata file
+the recording files, the transcript, unfinished files, and Finder’s hidden metadata file
 if present. It refuses to delete a folder containing unexpected items.
 Recordings require a local filesystem that supports file locking.
 On Apple devices, the filesystem must also support exclusive renames
@@ -124,6 +124,7 @@ Each recording is a folder with a random name under
 | `visit.age` | Profile ID, visit ID, consent time, and prompt version |
 | `audio-000001.wav.age`, … | Up to five seconds of audio each, in order |
 | `end.age` | How the recording ended and its length. Missing after a crash |
+| `transcript.age` | The latest transcript, if you made one |
 
 You can also open the files without the app, with
 [age](https://github.com/FiloSottile/age) 1.3 or newer. On macOS with Homebrew,
@@ -146,6 +147,15 @@ done
 ```
 
 These commands use the file names as they are. They do not check segment order.
+To read the transcript in Terminal without writing it to a file, run this in the same folder.
+
+```bash
+(
+KEY="$(age -d key.age)"
+age -d -i <(printf '%s\n' "$KEY") transcript.age
+)
+```
+
 The new WAV files are not encrypted. Anyone who can use your computer can play
 them, and a sync or backup service may copy them. Delete them when you are done.
 
@@ -224,10 +234,28 @@ Each line shows when it was said, using the same times as playback. If audio is 
 damaged, the transcript shows that range as a gap. The model never hears the gap,
 and no line continues across it.
 
-**The app cannot save transcripts yet.** The text stays in memory while the recording
-is unlocked. When the recording locks, transcription stops and the text is gone. The
+Select a line to play the recording from there. You can use the mouse, or the Tab and
+Enter keys. Gaps cannot be selected. If the audio for a line has since been lost, playback
+stops there and says so.
+
+### Saved transcripts
+
+When transcription finishes, the app encrypts the transcript with the recording's own key and
+saves it as `transcript.age` in the recording's folder. It never writes the text to a file
+unencrypted. The file holds a format version, the visit ID, the model and its SHA-256, the
+language you chose, and the lines and gaps with their times. The format can still change
+before version 0.1.
+
+The transcript opens when you unlock the recording and disappears when it locks. You do not
+need the model to read it. **Transcribe again** replaces it only when the new transcript is
+ready. If you cancel or transcription fails, the saved one stays.
+
+If the app cannot read the transcript, it tells you. You can still play and delete the
+recording. Deleting the recording deletes its transcript too.
+
+If the recording locks before the transcript is ready, transcription stops. The
 recording still locks after 5 minutes unless you play it or use the controls, so play
-it during a long transcription. You cannot select a line to play it yet.
+it during a long transcription.
 
 Starting a recording also stops transcription. The app drops the recording's key at once.
 The model can take a few more seconds to finish its current step and free its memory.
