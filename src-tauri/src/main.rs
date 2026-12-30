@@ -5,6 +5,7 @@ mod consent;
 mod faults;
 mod library;
 mod microphone;
+mod models;
 mod playback;
 mod private_files;
 mod recording;
@@ -15,11 +16,12 @@ mod saved_visits;
 mod speaker;
 mod visit_folder;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use consent::{AttemptId, Confirmation, ConsentPrompt};
 use library::Library;
 use microphone::SystemMicrophone;
+use models::{ModelError, ModelStore};
 use playback::Playback;
 use recording::{Interruption, Recorder, StartError, Status};
 use sample_copy::{CopyError, SampleVisit};
@@ -28,13 +30,14 @@ use serde::Serialize;
 use speaker::SystemSpeaker;
 use tauri::{
     webview::{PageLoadEvent, PermissionResponse},
-    AppHandle, Manager, RunEvent, Runtime, State, WindowEvent,
+    AppHandle, Manager, RunEvent, Runtime, State, WebviewWindow, WindowEvent,
 };
 
 fn main() -> tauri::Result<()> {
     let builder = tauri::Builder::default()
         .manage(Recorder::new(SystemMicrophone))
         .manage(Library::new(SystemSpeaker))
+        .manage(ModelStore::pinned()?)
         // The webview would otherwise get the microphone without asking Rust.
         .on_permission_request(|_, _| PermissionResponse::Deny)
         // A new page has lost track of the recording, any open prompt, and the
@@ -77,7 +80,11 @@ fn main() -> tauri::Result<()> {
             has_sample_copy,
             save_sample_copy,
             reopen_sample_copy,
-            delete_sample_copy
+            delete_sample_copy,
+            has_model,
+            import_model,
+            verify_model,
+            cancel_model_task
         ])
         .build(tauri::generate_context!())?
         .run(|app, event| {
@@ -86,6 +93,7 @@ fn main() -> tauri::Result<()> {
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 recording_indicator::remove(app);
                 app.state::<Recorder>().shut_down();
+                app.state::<ModelStore>().wait_until_idle();
             }
         });
     Ok(())
@@ -94,6 +102,7 @@ fn main() -> tauri::Result<()> {
 fn end_all<R: Runtime>(app: &impl Manager<R>, reason: Interruption) {
     app.state::<Recorder>().interrupt(reason);
     app.state::<Library>().lock();
+    app.state::<ModelStore>().interrupt(ModelError::Canceled);
 }
 
 #[tauri::command]
@@ -116,6 +125,7 @@ fn start_recording(
     app: AppHandle,
     recorder: State<'_, Recorder>,
     library: State<'_, Library>,
+    models: State<'_, ModelStore>,
     confirmation: Confirmation,
     passphrase: String,
 ) -> Result<(), StartError> {
@@ -123,7 +133,10 @@ fn start_recording(
         .path()
         .home_dir()
         .map_err(|_| StartError::Consent(consent::ConsentError::Unavailable))?;
-    recorder.start(home, &confirmation, passphrase.into(), || library.lock())
+    recorder.start(home, &confirmation, passphrase.into(), || {
+        library.lock();
+        models.interrupt(ModelError::Recording);
+    })
 }
 
 // Off the main thread because closing a device can take a moment.
@@ -238,4 +251,48 @@ async fn off_main_thread<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(move || work(&home))
         .await
         .map_err(|_| CopyError::Storage)?
+}
+
+/// Reports only whether a file is there. It can still fail `verify_model`.
+#[tauri::command(async)]
+fn has_model(app: AppHandle, models: State<'_, ModelStore>) -> Result<bool, ModelError> {
+    models.is_present(&model_data(&app)?)
+}
+
+#[tauri::command]
+async fn import_model(
+    window: WebviewWindow,
+    recorder: State<'_, Recorder>,
+    models: State<'_, ModelStore>,
+) -> Result<(), ModelError> {
+    let data = model_data(&window)?;
+    let task = models.begin(|| recorder.is_active())?;
+    let source = task.pick(&window).await?;
+    tauri::async_runtime::spawn_blocking(move || task.import(&data, &source))
+        .await
+        .map_err(|_| ModelError::Storage)?
+}
+
+#[tauri::command]
+async fn verify_model(
+    app: AppHandle,
+    recorder: State<'_, Recorder>,
+    models: State<'_, ModelStore>,
+) -> Result<(), ModelError> {
+    let data = model_data(&app)?;
+    let task = models.begin(|| recorder.is_active())?;
+    tauri::async_runtime::spawn_blocking(move || task.open_verified(&data).map(drop))
+        .await
+        .map_err(|_| ModelError::Storage)?
+}
+
+#[tauri::command]
+fn cancel_model_task(models: State<'_, ModelStore>) {
+    models.interrupt(ModelError::Canceled);
+}
+
+fn model_data<R: Runtime>(app: &impl Manager<R>) -> Result<PathBuf, ModelError> {
+    app.path()
+        .app_local_data_dir()
+        .map_err(|_| ModelError::Storage)
 }

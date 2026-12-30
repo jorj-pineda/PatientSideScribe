@@ -19,10 +19,13 @@ same-file = "1"
 rtrb = "0.3.6"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11.3"
 tauri = { version = "2", features = [] }
+tempfile = "3.27.0"
 whisper-rs = { version = "=0.16.0", default-features = false }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+rfd = { version = "0.18.0", default-features = false }
 tauri = { version = "2", features = ["tray-icon"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -35,9 +38,6 @@ libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
-
-[dev-dependencies]
-tempfile = "3.27.0"
 
 # Unoptimized scrypt takes many seconds at the work factor the app uses.
 [profile.dev.package.scrypt]
