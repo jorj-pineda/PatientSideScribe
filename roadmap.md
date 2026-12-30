@@ -166,8 +166,8 @@ the library on a restored copy after forgetting it.
 The code for the job, deletion, idle lock, progress, warning, and sample items is written. Its
 tests passed with synthetic audio on a MacBook Pro (M1 Pro, macOS 26.7.3). Check those items once
 CI passes on macOS and Windows. The request to stay awake has been checked only on that Mac.
-Turbo [misses the targets](models/screen/turbo-status.md), so the model item stays open. It also needs mixed
-speech, overlapping voices, and visits recorded across a room. The 8 GB measurement has not started.
+Turbo [misses the targets](models/screen/turbo-status.md), so the model item stays open. Two short examples exposed errors in mixed and
+overlapping speech. Scored sets and visits recorded across a room are still missing. The 8 GB measurement has not started.
 
 - [ ] Run one transcription job at a time, with the key for that visit only. Keep
       the computer awake while it runs. The idle lock must not stop it. Locking

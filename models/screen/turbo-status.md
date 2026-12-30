@@ -1,8 +1,8 @@
 # Turbo against the approved targets
 
 **Turbo does not meet the [approved targets](README.md) in either language.** This page
-collects the published counts and lists what nobody has tested. It adds no new runs and
-changes no target. Jorge has not chosen the model for 0.1.
+collects the published counts and lists what nobody has tested. Turbo remains the evaluation model. The short app test below adds
+two examples without changing the targets.
 
 Step 4 of the [roadmap](../../roadmap.md#step-4-make-transcripts-dependable) asks for this
 review. It stays open until the gaps below are closed.
@@ -48,22 +48,43 @@ Prompts, beam search, noise reduction, confidence flags, a second model, and a s
 not fix these. The [study list](README.md) links each result. The app shows a warning beside
 every transcript and never corrects the text.
 
-## What is not tested
+## Mixed speech and overlap in the app
+
+On a MacBook Pro (M1 Pro, macOS 26.7.3), the ignored Rust test
+`transcribes_a_synthetic_visit_with_the_real_model` ran the pinned Turbo model
+through the library. It read two five-second parts separated by a five-second
+gap. Both parts used hash-checked [synthetic clips](pronunciation.md) at 16 kHz.
+
+- For the first part, concatenate `en-Eddy-180-12` and `es-Flo-180-12`.
+  Each says the green notebook is on the table, first in English and then
+  in Spanish. Only the English setting kept both sentences. Automatic and
+  Spanish each returned just the Spanish sentence.
+- For the second, mix `en-Eddy-180-00` and `es-Flo-180-00` at half amplitude
+  each, with Spanish starting one second later. Both say escitalopram,
+  fifteen milligrams. Automatic and English wrote “es etalogram” and Spanish
+  wrote “es etalopram”. All three kept 15. None kept both speakers' lines.
+
+The Spanish run reversed the parts. All three preserved the gap after saving
+and reopening. Locking during a fourth run preserved the previous transcript,
+and deletion waited for the model to release its resources. These two examples
+cannot establish an accuracy rate.
+
+## Coverage and remaining tests
 
 | Roadmap asks for | Status |
 | --- | --- |
 | English and Mexican Spanish | Tested with synthetic voices only |
-| Mixed English and Spanish in one visit | No scored test. One app test checks times and gaps on two short clips. |
+| Mixed English and Spanish in one visit | One sequential example above. No scored set. |
 | Noise | Simulated reflections and colored noise at 15 dB only |
-| Overlapping voices | Not tested |
+| Overlapping voices | One example above. No scored set. |
 | Numbers, medication names, and negations | Tested. See the misses above. |
 | Text invented over silence | Tested. Both languages miss the target. |
 | Visits recorded by the app across a room, on both test computers | Not recorded yet |
 | Time and peak memory for an hour of audio on an 8 GB computer | Not measured |
 | Automatic language detection | Accuracy not scored |
-| Independent listening to the synthetic voices | Open |
+| Blind listening | Jorge accepted the [Skydive AI pass](blind-names.md) on 156 clips. No human review. |
 
-The scores come from the whisper.cpp command line with Metal on one MacBook Pro with 16 GB.
+The scores at the top come from the whisper.cpp command line with Metal on one MacBook Pro with 16 GB.
 The app uses the same weights and decoding settings, but another whisper.cpp version, the processor
 instead of Metal, and windows of at most 30 seconds cut at quiet moments. Nobody has scored
 the app itself on this set, or anything on Windows.
