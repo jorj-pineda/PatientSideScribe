@@ -153,7 +153,6 @@ export async function checkLibraryKey(page) {
 
       const commands = {
         recording_status: () => ({ phase: "idle" }),
-        has_sample_copy: () => false,
         has_model: () => false,
         library_status() {
           if (window.statusError) throw window.statusError;

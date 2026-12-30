@@ -204,3 +204,21 @@ fn write_and_sync(file: &mut File, ciphertext: &[u8]) -> io::Result<()> {
     faults::check(faults::Stage::FileSync)?;
     file.sync_all()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_a_file_that_demands_more_scrypt_work() {
+        let secret = || SecretString::from("pretend hiccup diary");
+        let original = encrypt_with_passphrase(secret(), b"synthetic").unwrap();
+        let opened = decrypt_with_passphrase(secret(), &original);
+        assert_eq!(opened, Ok(b"synthetic".to_vec()));
+        let work = original.windows(4).position(|w| w == b" 18\n").unwrap();
+        let mut costly = original;
+        costly[work + 2] = b'9';
+        let refused = decrypt_with_passphrase(secret(), &costly);
+        assert_eq!(refused, Err(UnlockError::Unreadable));
+    }
+}

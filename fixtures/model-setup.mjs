@@ -25,7 +25,7 @@ const cases = [
     notInstalled: "The model file is no longer there.",
     unsafeLocation: "The app found a link or an unexpected item",
     stoppedByRecording: "Recording comes first",
-    save: "New passphrase",
+    otherField: "Library passphrase",
   },
   {
     language: "Español",
@@ -51,7 +51,7 @@ const cases = [
     notInstalled: "El modelo ya no está en la computadora.",
     unsafeLocation: "Hay un enlace o un elemento inesperado",
     stoppedByRecording: "La grabación tiene prioridad",
-    save: "Nueva frase de contraseña",
+    otherField: "Frase de contraseña de la biblioteca",
   },
 ];
 
@@ -74,7 +74,6 @@ export async function checkModelSetup(page) {
           return { keyState: "ready", unlocked: false, transcription: null };
         }
         if (command === "list_visits") return { visits: [], skipped: 0 };
-        if (command === "has_sample_copy") return false;
         if (command === "has_model") {
           if (window.hasModel instanceof Error) throw window.hasModel.message;
           return window.hasModel;
@@ -165,7 +164,7 @@ export async function checkModelSetup(page) {
 
     // Finishing does not take focus from another field.
     await button("replace").click();
-    const elsewhere = page.getByLabel(labels.save);
+    const elsewhere = page.getByLabel(labels.otherField);
     await elsewhere.focus();
     await finish();
     await seesStatus(labels.imported);

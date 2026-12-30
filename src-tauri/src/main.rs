@@ -13,7 +13,6 @@ mod recording;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod recording_indicator;
 mod recovery_code;
-mod sample_copy;
 mod saved_visits;
 mod speaker;
 mod speech_audio;
@@ -22,10 +21,7 @@ mod transcription;
 mod visit_folder;
 mod whisper;
 
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+use std::{io, path::PathBuf};
 
 use age::secrecy::{ExposeSecret, SecretString};
 use consent::{AttemptId, Confirmation, ConsentPrompt};
@@ -35,7 +31,6 @@ use microphone::SystemMicrophone;
 use models::{ModelError, ModelStore};
 use playback::Playback;
 use recording::{Interruption, Recorder, StartError, Status};
-use sample_copy::{CopyError, SampleVisit};
 use saved_visits::{LibraryError, Listing, VisitDetails, VisitId};
 use serde::Serialize;
 use speaker::SystemSpeaker;
@@ -103,10 +98,6 @@ fn main() -> tauri::Result<()> {
             transcription_status,
             cancel_transcription,
             saved_transcript,
-            has_sample_copy,
-            save_sample_copy,
-            reopen_sample_copy,
-            delete_sample_copy,
             has_model,
             import_model,
             verify_model,
@@ -378,36 +369,6 @@ fn saved_transcript(
     visit_id: VisitId,
 ) -> Result<SavedTranscript, LibraryError> {
     library.saved_transcript(&visit_id)
-}
-
-#[tauri::command]
-async fn has_sample_copy(app: AppHandle) -> Result<bool, CopyError> {
-    off_main_thread(app, sample_copy::exists).await
-}
-
-#[tauri::command]
-async fn save_sample_copy(app: AppHandle, passphrase: String) -> Result<(), CopyError> {
-    off_main_thread(app, |home| sample_copy::save(home, passphrase.into())).await
-}
-
-#[tauri::command]
-async fn reopen_sample_copy(app: AppHandle, passphrase: String) -> Result<SampleVisit, CopyError> {
-    off_main_thread(app, |home| sample_copy::reopen(home, passphrase.into())).await
-}
-
-#[tauri::command]
-async fn delete_sample_copy(app: AppHandle) -> Result<(), CopyError> {
-    off_main_thread(app, sample_copy::delete).await
-}
-
-async fn off_main_thread<T: Send + 'static>(
-    app: AppHandle,
-    work: impl FnOnce(&Path) -> Result<T, CopyError> + Send + 'static,
-) -> Result<T, CopyError> {
-    let home = app.path().home_dir().map_err(|_| CopyError::Storage)?;
-    tauri::async_runtime::spawn_blocking(move || work(&home))
-        .await
-        .map_err(|_| CopyError::Storage)?
 }
 
 /// Reports only whether a file is there. It can still fail `verify_model`.

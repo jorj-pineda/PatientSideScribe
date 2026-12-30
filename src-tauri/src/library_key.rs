@@ -762,9 +762,16 @@ mod tests {
         let home = home.path();
         save(home, ID);
         let visits = app_folder(home).join("visits");
-        fs::create_dir(visits.join("c2a9f4d7-1e38-4b6a-8f05-7d2b9e64c310")).unwrap();
+        // The fictional visit that early builds could save.
+        let sample = visits.join("c2a9f4d7-1e38-4b6a-8f05-7d2b9e64c310");
+        fs::create_dir(&sample).unwrap();
+        fs::write(sample.join("visit.age"), "fictional").unwrap();
         fs::write(visits.join("notes.txt"), "mine").unwrap();
         assert_eq!(state_of(home), KeyState::None);
+        // Anything else in that folder still counts as a visit.
+        fs::write(sample.join(KEY_FILE), "from the future").unwrap();
+        assert_eq!(state_of(home), KeyState::VisitsNeedKey);
+        fs::remove_file(sample.join(KEY_FILE)).unwrap();
 
         let other = visits.join(OTHER_ID);
         let spoil: [&dyn Fn(); 7] = [

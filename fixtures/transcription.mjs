@@ -97,7 +97,7 @@ export async function checkTranscription(page) {
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
         if (command === "recording_status") return { phase: "idle" };
-        if (command === "has_sample_copy" || command === "has_model") return false;
+        if (command === "has_model") return false;
         if (command === "list_visits") {
           return { visits: [{ ...visit, maxDurationMs: 15_000, hasEndFile: true }], skipped: 0 };
         }

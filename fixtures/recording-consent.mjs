@@ -11,6 +11,7 @@ const cases = [
     declined: "You chose not to record. Nothing was recorded or saved.",
     start: "Start recording",
     starting: "Starting…",
+    panels: ["Record a visit", "Your recordings", "Transcription model"],
   },
   {
     language: "Español",
@@ -22,6 +23,7 @@ const cases = [
     declined: "Eligió no grabar. No se grabó ni se guardó nada.",
     start: "Iniciar grabación",
     starting: "Iniciando…",
+    panels: ["Grabar una consulta", "Sus grabaciones", "Modelo de transcripción"],
   },
 ];
 
@@ -37,7 +39,7 @@ export async function checkRecordingConsent(page) {
           return { keyState: "ready", unlocked: false, transcription: null };
         }
         if (command === "list_visits") return { visits: [], skipped: 0 };
-        if (command === "has_sample_copy" || command === "has_model") return false;
+        if (command === "has_model") return false;
         if (command === "begin_recording_consent") {
           window.calls.push(command);
           return { attemptId: String(++attempt), promptVersion: "recording-1" };
@@ -56,6 +58,10 @@ export async function checkRecordingConsent(page) {
     const consent = dialog.getByRole("checkbox", { name: labels.acknowledge });
     const start = dialog.getByRole("button", { name: labels.start });
     const expected = [];
+
+    // Everything on the page belongs to the patient. There is no sample visit.
+    await page.getByRole("heading", { level: 1, name: "Patient Side Scribe" }).waitFor();
+    assert.deepEqual(await page.locator("main h2:visible").allInnerTexts(), labels.panels);
 
     async function openAndConfirm() {
       await open.click();

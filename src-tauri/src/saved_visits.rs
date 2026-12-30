@@ -38,6 +38,10 @@ pub const MAX_SEGMENTS: u32 = 999_999;
 /// Finder adds this to folders people look at. It describes only that folder.
 const FINDER_FILE: &str = ".DS_Store";
 
+/// Early builds could save one encrypted copy of a fictional visit here. Its
+/// only file was `visit.age`, and no library key ever locked it.
+const RETIRED_SAMPLE: &str = "c2a9f4d7-1e38-4b6a-8f05-7d2b9e64c310";
+
 /// How age marks a file that is locked with a key like the library's.
 const LIBRARY_STANZA: &str = "mlkem768x25519";
 
@@ -92,7 +96,7 @@ impl From<UnlockError> for LibraryError {
 }
 
 /// A folder name that a recording could have. It cannot hold a path separator,
-/// and the synthetic sample's folder does not match it.
+/// and `RETIRED_SAMPLE` does not match it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct VisitId(String);
@@ -192,6 +196,7 @@ pub fn need_a_library(home: &Path, held: &Held) -> Result<bool, LibraryError> {
     for entry in fs::read_dir(visits)? {
         let entry = entry?;
         let path = entry.path();
+        let is_sample = entry.file_name() == RETIRED_SAMPLE;
         let id = visit_id(entry.file_name());
         if !entry.file_type()?.is_dir() {
             if id.is_some() {
@@ -203,11 +208,9 @@ pub fn need_a_library(home: &Path, held: &Held) -> Result<bool, LibraryError> {
             // Even a partial restore without key.age can contain visit data.
             let mut found = false;
             for file in fs::read_dir(&path)? {
-                if file?
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name != FINDER_FILE && is_ours(name))
-                {
+                if file?.file_name().to_str().is_some_and(|name| {
+                    name != FINDER_FILE && is_ours(name) && !(is_sample && name == VISIT_FILE)
+                }) {
                     found = true;
                     break;
                 }
