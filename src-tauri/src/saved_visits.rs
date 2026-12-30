@@ -670,7 +670,8 @@ impl UnlockedVisit {
     }
 
     pub fn delete(self) -> Result<(), LibraryError> {
-        delete_files(&self.home, &self.details.id, Some(self.key_file))
+        let original = same_file::Handle::from_path(self.unchanged_folder()?)?;
+        delete_files(&self.home, &self.details.id, Some(self.key_file), original)
     }
 }
 
@@ -678,14 +679,14 @@ impl UnlockedVisit {
 /// Refuses while anyone records, plays, or transcribes it, in this app or in
 /// another copy of it.
 pub fn delete_locked(home: &Path, id: &VisitId) -> Result<(), LibraryError> {
-    find_visit(home, id)?;
+    let original = same_file::Handle::from_path(find_visit(home, id)?)?;
     // Without a key file there is nothing else to show that a recording is
     // just being created.
     let _change = ChangeLock::acquire(home)?.ok_or(LibraryError::InUse)?;
     let folder = find_visit(home, id)?;
     let has_key = entry_is(&folder.join(KEY_FILE), fs::Metadata::is_file)?;
     let key_file = has_key.then(|| lock_key_file(&folder)).transpose()?;
-    delete_files(home, id, key_file)
+    delete_files(home, id, key_file, original)
 }
 
 /// A folder may have been moved or restored since its key file was locked.
@@ -701,7 +702,12 @@ fn unchanged_folder(home: &Path, id: &VisitId, key_file: &File) -> Result<PathBu
 
 /// Deletes the files the app wrote and then the empty folder. Deletes nothing
 /// if the folder holds anything else.
-fn delete_files(home: &Path, id: &VisitId, key_file: Option<File>) -> Result<(), LibraryError> {
+fn delete_files(
+    home: &Path,
+    id: &VisitId,
+    key_file: Option<File>,
+    original: same_file::Handle,
+) -> Result<(), LibraryError> {
     let folder = find_visit(home, id)?;
     let mut files = SavedFiles::find(&folder)?;
     if files.has_others {
@@ -710,6 +716,13 @@ fn delete_files(home: &Path, id: &VisitId, key_file: Option<File>) -> Result<(),
     if let Some(key_file) = &key_file {
         unchanged_folder(home, id, key_file)?;
     }
+    // A damaged visit may have no key file to identify it.
+    if same_file::Handle::from_path(find_visit(home, id)?)? != original
+        || (key_file.is_none() && entry_is(&folder.join(KEY_FILE), fs::Metadata::is_file)?)
+    {
+        return Err(LibraryError::UnsafeLocation);
+    }
+    drop(original);
     // The key goes last, so that a deletion that fails can be tried again.
     files.ours.sort_by_key(|name| match name.as_str() {
         KEY_FILE => 2,
@@ -1078,6 +1091,23 @@ mod tests {
                 assert_eq!(again, Err(LibraryError::NotFound));
             }
         }
+    }
+
+    #[test]
+    fn refuses_to_delete_a_replacement_even_without_a_key_file() {
+        let (home, writer) = saved_home();
+        let home = home.path();
+        fs::remove_file(writer.folder.join(KEY_FILE)).unwrap();
+        let original = same_file::Handle::from_path(&writer.folder).unwrap();
+        fs::rename(&writer.folder, home.join("moved")).unwrap();
+        fs::create_dir(&writer.folder).unwrap();
+        let replacement = writer.folder.join(VISIT_FILE);
+        fs::write(&replacement, "replacement").unwrap();
+        assert_eq!(
+            delete_files(home, &id(ID), None, original),
+            Err(LibraryError::UnsafeLocation)
+        );
+        assert!(replacement.exists());
     }
 
     #[test]
