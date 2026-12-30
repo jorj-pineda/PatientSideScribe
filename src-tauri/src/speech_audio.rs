@@ -34,7 +34,7 @@ pub enum Part {
 }
 
 /// Yields parts in order, without holes or overlaps, from 0 to the end of the
-/// visit. Each step reads at most one segment. Ends after the first error.
+/// visit. Reads one segment at a time. Ends after the first error.
 pub struct SpeechAudio<'a> {
     visit: &'a UnlockedVisit,
     source_rate: u32,
@@ -429,6 +429,36 @@ mod tests {
             ];
             assert!(joined(parts(home.path())) == expected, "{rate}");
         }
+    }
+
+    #[test]
+    fn a_misplaced_numbered_segment_leaves_later_audio_at_its_recorded_time() {
+        use crate::{consent::confirmed_receipt, visit_folder::VisitFolder};
+
+        let home = tempdir().unwrap();
+        let mut recording =
+            VisitFolder::create(home.path(), PASSPHRASE.into(), &confirmed_receipt()).unwrap();
+        let folder = recording.path().to_owned();
+        let rate = 44_100;
+        let full = tone(rate, 440.0, segment_length(rate));
+        recording.write_segment(rate, &full).unwrap();
+        recording.write_segment(rate, &full).unwrap();
+        recording.write_segment(rate, &full[..11_025]).unwrap();
+        drop(recording);
+
+        fs::copy(folder.join(audio_file(1)), folder.join(audio_file(2))).unwrap();
+        let name = folder.file_name().unwrap().to_str().unwrap();
+        let visit = UnlockedVisit::unlock(home.path(), &id(name), PASSPHRASE.into()).unwrap();
+        let stream = SpeechAudio::new(&visit).unwrap();
+        let parts = joined(stream.collect::<Result<_, _>>().unwrap());
+        assert_eq!(parts.len(), 3);
+        assert!(matches!(&parts[0], Part::Audio { start: 0, samples } if samples.len() == 80_000));
+        assert_eq!(parts[1], Part::Gap(80_000..160_000));
+        assert!(
+            matches!(&parts[2], Part::Audio { start: 160_000, samples } if samples.len() == 4000)
+        );
+        visit.delete().unwrap();
+        assert!(!folder.exists());
     }
 
     #[test]
