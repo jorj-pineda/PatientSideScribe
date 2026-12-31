@@ -33,6 +33,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: npm ci
       - run: npm run build:web
+      - run: node --test .github/scripts/bundle.test.mjs
       - run: npx playwright install chromium --only-shell
       - run: npm run test:playback
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check

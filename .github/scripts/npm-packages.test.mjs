@@ -8,6 +8,12 @@ const reviewed = new Set(["@tauri-apps/api", "react", "react-dom", "scheduler"])
 
 function findUnreviewed(lock) {
   if (!lock.packages?.[""]) throw new Error("package-lock.json has no package list.");
+  const root = lock.packages[""];
+  const direct = { ...root.dependencies, ...root.optionalDependencies };
+  for (const name of Object.keys(direct)) {
+    const entry = lock.packages[`node_modules/${name}`];
+    if (!entry || entry.dev) throw new Error(`Missing production entry for ${name}`);
+  }
   return Object.entries(lock.packages)
     .filter(([path, entry]) => path !== "" && !entry.dev)
     .filter(([path, entry]) => {
@@ -52,4 +58,10 @@ test("ignores development tools", () => {
 
 test("refuses a lockfile without a package list", () => {
   assert.throws(() => findUnreviewed({ lockfileVersion: 1, dependencies: {} }));
+});
+
+test("refuses a production dependency marked as development only", () => {
+  const react = lock.packages["node_modules/react"];
+  assert.throws(() => findUnreviewed(withPackage("node_modules/react", { ...react, dev: true })),
+    /Missing production entry for react/);
 });
