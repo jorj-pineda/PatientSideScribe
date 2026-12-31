@@ -5,6 +5,8 @@ const cases = [
     language: "English",
     record: "Record a visit…",
     blocked: "Before you can record, finish the step under “Your recordings” below.",
+    locale: "en",
+    onePassword: "Choose one passphrase to open all your new recordings.",
     setup: "Set up your library",
     newPassphrase: "New passphrase",
     repeat: "Repeat the passphrase",
@@ -61,6 +63,8 @@ const cases = [
     language: "Español",
     record: "Grabar una consulta…",
     blocked: "Para poder grabar, primero complete el paso en “Sus grabaciones”, más abajo.",
+    locale: "es-MX",
+    onePassword: "Elija una sola contraseña para abrir todas sus grabaciones nuevas.",
     setup: "Configure su biblioteca",
     newPassphrase: "Nueva contraseña",
     repeat: "Repita la contraseña",
@@ -262,6 +266,8 @@ export async function checkLibraryKey(page) {
 
     // Recording waits for the setup, and the setup says why it matters.
     await part.getByRole("heading", { name: labels.setup }).waitFor();
+    await part.getByText(labels.onePassword).waitFor();
+    assert.equal(await page.locator("html").getAttribute("lang"), labels.locale);
     await page.getByText(labels.blocked).waitFor();
     assert.ok(await record.isDisabled());
     await picture("setup");
