@@ -616,7 +616,7 @@ export const messages: Record<Language, Messages> = {
     recording: {
       heading: "Grabar una consulta",
       about:
-        "La aplicación pide el permiso de todos antes de cada grabación. La grabación se queda en esta computadora, en una carpeta cifrada. No cierre la tapa mientras graba. Si la cierra o elige «Reposo» o «Suspender», la grabación termina.",
+        "La aplicación pide permiso a todos antes de grabar. La grabación se guarda en una carpeta cifrada en la computadora. No cierre la tapa mientras graba. Si la cierra o elige «Reposo» o «Suspender», la grabación termina.",
       blocked: "Para poder grabar, primero complete el paso en «Sus grabaciones», más abajo.",
       open: "Grabar una consulta…",
       openAnother: "Grabar otra consulta…",
