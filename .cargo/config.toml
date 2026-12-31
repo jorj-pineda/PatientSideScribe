@@ -1,0 +1,16 @@
+# Processor baseline for whisper.cpp. whisper-rs-sys passes GGML_* variables to CMake.
+# Without these, ggml tunes the build for the computer that compiles it.
+# `force` keeps a developer's shell from changing the baseline.
+[env]
+GGML_NATIVE = { value = "OFF", force = true }
+
+# Apple Silicon: M1 or newer. Ignored on x64.
+GGML_CPU_ARM_ARCH = { value = "armv8.2-a+dotprod+fp16", force = true }
+
+# x64: SSE4.2. Turning GGML_NATIVE off turns the newer sets on unless they are off here.
+GGML_SSE42 = { value = "ON", force = true }
+GGML_AVX = { value = "OFF", force = true }
+GGML_AVX2 = { value = "OFF", force = true }
+GGML_BMI2 = { value = "OFF", force = true }
+GGML_FMA = { value = "OFF", force = true }
+GGML_F16C = { value = "OFF", force = true }

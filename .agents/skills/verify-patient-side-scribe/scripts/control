@@ -1,0 +1,174 @@
+#!/bin/bash
+# Launches, drives and cleans up one isolated Patient Side Scribe on macOS.
+# Run `control help` for the commands.
+set -euo pipefail
+
+scripts="$(cd "$(dirname "$0")" && pwd -P)"
+repo="$(git -C "$scripts" rev-parse --show-toplevel)"
+runs="$repo/.audit/verify"
+current="$runs/current"
+app="$repo/src-tauri/target/debug/patient-side-scribe"
+fixture=9a6cc69d83fb2c276aa5a073c2a8f860
+
+die() { echo "control: $*" >&2; exit 1; }
+
+usage() {
+  cat <<'HELP'
+launch [--seed-recording]   build the app and start it with an empty home folder
+doctor                      check that this run is worth driving (read-only)
+tree                        print the accessibility tree
+press <role> <name>         press the one element with that role and name; a
+                            trailing * matches any ending
+fill <label> <value>        set the text field with that label
+wait <text>                 wait up to 10 seconds for text in the tree
+gone <text>                 wait up to 10 seconds for text to leave the tree
+files                       list the visit files in the run's home folder
+capture <name>              save tree, screenshot and file list as evidence
+restart                     quit and start again with the same home folder
+cleanup                     quit the app, delete its home folder, keep evidence
+HELP
+}
+
+load_run() {
+  [ -f "$current" ] || die "no active run in this checkout; use launch"
+  run="$(cat "$current")"
+  home="$run/scratch/home"
+  evidence="$run/evidence"
+}
+
+# True only for the process this run started, so a reused ID is never touched.
+alive() {
+  [ -f "$run/scratch/pid" ] || return 1
+  pid="$(cat "$run/scratch/pid")"
+  [ "$(ps -p "$pid" -o comm= 2>/dev/null)" = "$app" ] &&
+    ps eww -p "$pid" -o command= | grep -qF "HOME=$home "
+}
+
+need_app() { load_run; alive || die "the app from this run is not running"; }
+
+ax() { "$run/scratch/ax" "$pid" "$@"; }
+
+log() { printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*" >>"$evidence/actions.log"; }
+
+# Identifies the source the app was built from, uncommitted edits included.
+source_id() {
+  local inputs=(src src-tauri fixtures index.html package.json package-lock.json vite.config.ts tsconfig.json)
+  git -C "$repo" rev-parse HEAD
+  {
+    git -C "$repo" diff HEAD -- "${inputs[@]}"
+    (cd "$repo" && git ls-files -z --others --exclude-standard -- "${inputs[@]}" | xargs -0 shasum)
+  } | shasum | cut -d' ' -f1
+}
+
+wait_for() { # present|absent <text>
+  local tree found
+  for _ in $(seq 20); do
+    alive || die "the app exited; see $evidence/app.log"
+    if tree="$(ax tree 2>/dev/null)"; then
+      if grep -qF -- "$2" <<<"$tree"; then found=present; else found=absent; fi
+      [ "$found" = "$1" ] && return
+    fi
+    sleep 0.5
+  done
+  die "timed out: \"$2\" is not $1"
+}
+
+start_app() {
+  # WebKit ignores HOME and needs CFFIXED_USER_HOME.
+  HOME="$home" CFFIXED_USER_HOME="$home" nohup "$app" >>"$evidence/app.log" 2>&1 </dev/null &
+  echo $! >"$run/scratch/pid"
+  sleep 1
+  # The encrypted copy panel shows a field in either language once it has read
+  # the home folder.
+  wait_for present 'TextField "'
+}
+
+stop_app() {
+  alive || return 0
+  kill "$pid"
+  for _ in $(seq 20); do alive || return 0; sleep 0.25; done
+  die "process $pid did not quit"
+}
+
+files() {
+  local listing=""
+  if [ -d "$home/Patient Side Scribe" ]; then
+    listing="$(cd "$home" && find "Patient Side Scribe" -type f -exec ls -l {} +)"
+  fi
+  echo "${listing:-no visit files}"
+}
+
+launch() {
+  local seed=no
+  case "${1:-}" in
+    --seed-recording) seed=yes ;;
+    '') ;;
+    *) die "unknown option $1" ;;
+  esac
+  [ "$(uname)" = Darwin ] || die "this driver works on macOS only"
+  if [ -f "$current" ]; then die "a run is already active; use cleanup first"; fi
+  [ -d "$repo/node_modules" ] || die "run npm ci first"
+
+  mkdir -p "$runs"
+  (cd "$repo" && npx tauri build --debug --no-bundle) >"$runs/build.log" 2>&1 ||
+    die "build failed; see $runs/build.log"
+  run="$runs/$(date +%Y%m%d-%H%M%S)"
+  home="$run/scratch/home"
+  evidence="$run/evidence"
+  mkdir -p "$home" "$evidence"
+  echo "$run" >"$current"
+  source_id >"$evidence/source.txt"
+  swiftc "$scripts/ax.swift" -o "$run/scratch/ax"
+  if [ $seed = yes ]; then
+    mkdir -p "$home/Patient Side Scribe/visits"
+    cp -R "$repo/fixtures/synthetic-recording/$fixture" "$home/Patient Side Scribe/visits/"
+  fi
+  log "launch $*"
+  start_app
+  echo "ready: process $pid"
+  echo "evidence: $evidence"
+}
+
+doctor() {
+  load_run
+  alive || die "FAIL: the app from this run is not running"
+  echo "ok: process $pid is this checkout's app, using $home"
+  [ "$(source_id)" = "$(cat "$evidence/source.txt")" ] || die "FAIL: source changed since launch; cleanup and launch again"
+  echo "ok: source matches the build"
+  ax tree | grep -qF 'WebArea "Patient Side Scribe"' || die "FAIL: the interface did not load"
+  echo "ok: the interface is loaded and accessible"
+  ax window-id >/dev/null || die "FAIL: no window to capture"
+  echo "ok: window found"
+}
+
+command="${1:-help}"
+[ $# -eq 0 ] || shift
+case "$command:$#" in
+  help:0) usage ;;
+  launch:[01]) launch "$@" ;;
+  doctor:0) doctor ;;
+  tree:0) need_app; ax tree ;;
+  press:2) need_app; ax press "$@"; log "press $*" ;;
+  fill:2) need_app; ax fill "$@"; log "fill $1" ;;
+  wait:1) need_app; wait_for present "$1"; log "saw $1" ;;
+  gone:1) need_app; wait_for absent "$1"; log "gone $1" ;;
+  files:0) load_run; files ;;
+  capture:1)
+    need_app
+    case "$1" in *[!a-z0-9-]* | '') die "use lowercase letters, digits and hyphens" ;; esac
+    ax tree >"$evidence/$1.tree.txt"
+    files >"$evidence/$1.files.txt"
+    screencapture -x -o -l"$(ax window-id)" "$evidence/$1.png"
+    log "capture $1"
+    echo "$evidence/$1.png"
+    ;;
+  restart:0) need_app; stop_app; log restart; start_app; echo "ready: process $pid" ;;
+  cleanup:0)
+    load_run
+    stop_app
+    rm -rf "$run/scratch"
+    rm "$current"
+    echo "evidence kept: $evidence"
+    ;;
+  *) usage >&2; exit 2 ;;
+esac

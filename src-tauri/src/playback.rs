@@ -17,12 +17,16 @@ use std::{
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::Serialize;
 
-use crate::saved_visits::{UnlockedVisit, VisitDetails};
+use crate::{
+    saved_visits::{UnlockedVisit, VisitDetails},
+    transcript_file::SavedTranscript,
+};
 
 const BUFFER_SECONDS: usize = 2;
 const TICK: Duration = Duration::from_millis(20);
 /// Lets the audio device finish the last buffer it already took.
 const TAIL: Duration = Duration::from_millis(100);
+const READ_CHECK: Duration = Duration::from_millis(1);
 
 /// Dropping this closes the audio output.
 pub type OutputStream = Box<dyn Any + Send>;
@@ -250,9 +254,9 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(visit: UnlockedVisit) -> Self {
+    pub fn new(visit: Arc<UnlockedVisit>) -> Self {
         Self {
-            visit: Arc::new(visit),
+            visit,
             position: 0,
             state: State::Paused,
         }
@@ -317,11 +321,29 @@ impl Player {
         }
     }
 
-    /// Stops playback and returns the visit.
-    pub fn into_visit(self) -> Option<UnlockedVisit> {
-        let Self { visit, state, .. } = self;
+    pub fn transcript(&self) -> SavedTranscript {
+        self.visit.transcript()
+    }
+
+    /// For reading audio alongside playback. `into_visit` waits until this is
+    /// dropped.
+    pub fn visit(&self) -> &Arc<UnlockedVisit> {
+        &self.visit
+    }
+
+    /// Stops playback and returns the visit. No one else can read it afterward.
+    pub fn into_visit(self) -> UnlockedVisit {
+        let Self {
+            mut visit, state, ..
+        } = self;
         drop(state);
-        Arc::into_inner(visit)
+        loop {
+            match Arc::try_unwrap(visit) {
+                Ok(visit) => return visit,
+                Err(shared) => visit = shared,
+            }
+            thread::sleep(READ_CHECK);
+        }
     }
 
     /// Takes over the position, and the outcome if playback ended by itself.
