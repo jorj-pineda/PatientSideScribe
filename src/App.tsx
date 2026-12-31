@@ -99,6 +99,7 @@ export function App() {
             <LibraryPanel
               language={language}
               status={library.status}
+              canCheckOverlap={overlapModel.file === "present"}
               onChanged={library.refresh}
             />
             <ModelPanel language={language} kind="speech" setup={model} onChange={setModel} />

@@ -34,6 +34,17 @@ const cases = [
     failed: "Transcription failed.",
     locked: "The library locked itself.",
     gap: "The audio from 0:05 to 0:10 is missing or damaged",
+    overlapModel: "Overlapping voices model (optional)",
+    importModel: "Import model…",
+    overlapCheck: "Check for overlapping voices",
+    overlapNeedsModel: "Optional. To use it, import the model",
+    overlapAbout: "It does not change the text.",
+    overlapWarning: "Voices may overlap",
+    review: time => `Review from ${time}`,
+    overlapSkipped: "This transcript was not checked for overlapping voices.",
+    overlapUnavailable: "The app could not check for overlapping voices",
+    overlapMarked: "can miss voices or mark background noise. Unmarked lines can also contain errors.",
+    overlapUnmarked: "marked nothing. It can miss voices, and unmarked lines can also contain errors.",
     warning:
       "This transcript was created by a local AI model. It can miss words, get them wrong, or include words nobody said. Play the recording to check anything important, such as medicines, doses, and instructions.",
   },
@@ -69,6 +80,17 @@ const cases = [
     failed: "La transcripción falló.",
     locked: "La biblioteca se bloqueó sola.",
     gap: "El audio de 0:05 a 0:10 falta o está dañado",
+    overlapModel: "Modelo para detectar voces simultáneas (opcional)",
+    importModel: "Importar modelo…",
+    overlapCheck: "Detectar voces simultáneas",
+    overlapNeedsModel: "Opcional. Para usarlo, primero importe el modelo",
+    overlapAbout: "No cambia el texto.",
+    overlapWarning: "Puede que se escuchen varias voces a la vez",
+    review: time => `Escuchar desde ${time}`,
+    overlapSkipped: "En esta transcripción no se buscaron voces simultáneas.",
+    overlapUnavailable: "No se pudieron buscar voces simultáneas",
+    overlapMarked: "o marcar ruido de fondo. Las líneas sin marca también pueden tener errores.",
+    overlapUnmarked: "Puede pasarlas por alto, y las líneas sin marca también pueden tener errores.",
     warning:
       "Un modelo de IA local creó esta transcripción. Puede omitir palabras, equivocarse o incluir palabras que nadie dijo. Escuche la grabación para comprobar todo lo importante, como medicinas, dosis e indicaciones.",
   },
@@ -87,14 +109,13 @@ const entries = [
 const screenshots = process.env.TRANSCRIPT_SCREENSHOTS;
 
 /** One page per language, because following the clock takes a while. */
-export const transcriptionChecks = cases.map(labels => page => checkTranscription(page, labels));
+export const transcriptionChecks = cases.flatMap(labels => [
+  page => checkTranscription(page, labels),
+  page => checkOverlap(page, labels),
+]);
 
-async function checkTranscription(page, labels) {
-  const rules = await readFile(new URL("../AGENTS.md", import.meta.url), "utf8");
-  const quoted = rules.replace(/\r?\n\s*> ?/g, " ");
-  assert.ok(quoted.includes(labels.warning), "not the agreed warning");
-
-  await page.addInitScript(id => {
+function mockVisit(page) {
+  return page.addInitScript(id => {
     window.unlocked = false;
     window.open = false;
     window.job = null;
@@ -111,6 +132,7 @@ async function checkTranscription(page, labels) {
       async invoke(command, args) {
         if (command === "recording_status") return { phase: "idle" };
         if (command === "has_model") return false;
+        if (command === "import_model") return;
         if (command === "list_visits") {
           return { visits: [{ ...visit, maxDurationMs: 15_000, hasEndFile: true }], skipped: 0 };
         }
@@ -184,6 +206,14 @@ async function checkTranscription(page, labels) {
       },
     };
   }, visitId);
+}
+
+async function checkTranscription(page, labels) {
+  const rules = await readFile(new URL("../AGENTS.md", import.meta.url), "utf8");
+  const quoted = rules.replace(/\r?\n\s*> ?/g, " ");
+  assert.ok(quoted.includes(labels.warning), "not the agreed warning");
+
+  await mockVisit(page);
 
   await page.goto("/");
   await page.getByRole("radio", { name: labels.language }).first().check();
@@ -485,4 +515,176 @@ async function checkReading(page, rows, button) {
       await wait();
     });
   });
+}
+
+const overlapEntries = [
+  { kind: "speech", startMs: 0, endMs: 1700, text: " The card says that you're seen." },
+  { kind: "speech", startMs: 1700, endMs: 2920, text: " 20 milligrams." },
+  { kind: "speech", startMs: 2920, endMs: 4640, text: " 15 million ramos." },
+  { kind: "gap", startMs: 5000, endMs: 10_000 },
+  { kind: "speech", startMs: 12_000, endMs: 13_000, text: " Gracias." },
+];
+const overlapIntervals = [
+  { startMs: 400, endMs: 900 },
+  // Across two lines.
+  { startMs: 1887, endMs: 3473 },
+  // Right after the gap, where the model wrote nothing.
+  { startMs: 10_200, endMs: 11_000 },
+  { startMs: 12_500, endMs: 12_900 },
+  // Past the last audio that is left.
+  { startMs: 3_731_000, endMs: 3_732_000 },
+];
+
+async function checkOverlap(page, labels) {
+  await mockVisit(page);
+  await page.goto("/");
+  await page.getByRole("radio", { name: labels.language }).first().check();
+  const panel = page.getByRole("region", { name: labels.region, exact: true });
+  const opener = page.locator(".visits").getByRole("button", { name: new RegExp(`^${labels.openVisit}`) });
+  const close = async () => {
+    await page.getByRole("button", { name: labels.close }).click();
+    await panel.waitFor({ state: "detached" });
+  };
+  const check = panel.getByRole("checkbox", { name: labels.overlapCheck, exact: true });
+  const reviews = panel.getByRole("button", { name: new RegExp(`^${labels.review("")}`) });
+  const rows = panel.getByRole("listitem");
+  const save = (entries, overlap) =>
+    page.evaluate(next => (window.saved = next), {
+      state: "ready",
+      language: "auto",
+      entries,
+      overlap,
+    });
+  const completed = intervals => ({ state: "completed", intervals });
+  async function reopen(entries, overlap) {
+    await close();
+    await save(entries, overlap);
+    await opener.click();
+    await panel.getByText(labels.warning, { exact: true }).waitFor();
+  }
+  async function plays(control, positionMs) {
+    await control();
+    await page.waitForFunction(() => window.moves.length >= 2);
+    assert.deepEqual(await page.evaluate(() => window.moves.splice(0)), [positionMs, "play"]);
+  }
+  const picture = name =>
+    screenshots && panel.screenshot({ path: `${screenshots}/${name}-${labels.language}.png` });
+
+  await page.locator('.library-key input[name="passphrase"]').fill("synthetic visit only");
+  await page.getByRole("button", { name: labels.unlock, exact: true }).click();
+  await opener.click();
+
+  // Off by default, and out of reach until the optional model is there.
+  await check.waitFor();
+  assert.ok(await check.isDisabled());
+  await panel.getByText(labels.overlapNeedsModel).waitFor();
+  const optional = page.getByRole("region", { name: labels.overlapModel });
+  await optional.getByRole("button", { name: labels.importModel }).click();
+  await panel.getByText(labels.overlapAbout).waitFor();
+  assert.ok(await check.isEnabled());
+  assert.equal(await check.isChecked(), false);
+
+  // The patient's choice is what Rust gets, each time.
+  const start = panel.getByRole("button", { name: labels.start, exact: true });
+  const cancel = panel.getByRole("button", { name: labels.cancel, exact: true });
+  for (const checkOverlap of [false, true]) {
+    await check.setChecked(checkOverlap);
+    await start.click();
+    await cancel.waitFor();
+    assert.ok(await check.isDisabled());
+    const last = await page.evaluate(() => window.transcriptCalls.at(-1));
+    assert.deepEqual(last, ["start_transcription", { visitId, language: "auto", checkOverlap }]);
+    if (!checkOverlap) await cancel.click();
+  }
+  await save(overlapEntries, completed(overlapIntervals));
+  await page.evaluate(() => (window.job = { state: "done" }));
+  await panel.getByText(labels.overlapMarked).waitFor();
+  await panel.getByText(labels.warning, { exact: true }).waitFor();
+
+  const checkMarks = async () => {
+    // Two intervals meet no line, so they stand between the lines in order.
+    const texts = await rows.allInnerTexts();
+    assert.equal(texts.length, overlapEntries.length + 2);
+    const marked = texts.map(text => text.includes(labels.overlapWarning));
+    assert.deepEqual(marked, [true, true, true, false, true, true, true]);
+    assert.ok(texts[3].includes(labels.gap));
+    assert.ok(texts[4].includes("0:10.2–0:11.0"));
+    assert.ok(texts[5].includes("Gracias."));
+    assert.ok(texts[6].includes("1:02:11.0–1:02:12.0"));
+  };
+  await checkMarks();
+  // One button for each interval that still has audio.
+  assert.deepEqual(
+    (await reviews.allInnerTexts()).map(name => name.replace("▶", "").trim()),
+    ["0:00.0", "0:00.8", "0:10.0", "0:11.5"].map(labels.review),
+  );
+  assert.equal(await rows.nth(2).getByRole("button").count(), 1);
+  assert.equal(await rows.nth(6).getByRole("button").count(), 0);
+  for (const [index, positionMs] of [0, 887, 10_000, 11_500].entries()) {
+    await plays(() => reviews.nth(index).click(), positionMs);
+  }
+  await plays(async () => {
+    await reviews.nth(1).focus();
+    await page.keyboard.press("Enter");
+  }, 887);
+  // Lines play from their own start, as they do without any marks.
+  await plays(() => rows.nth(1).getByText("20 milligrams.").click(), 1700);
+  await plays(() => rows.nth(2).getByRole("button").click(), 2920);
+  // The warning itself is not a line to play.
+  await rows.nth(2).getByText(labels.overlapWarning).click();
+  await page.waitForTimeout(100);
+  assert.deepEqual(await page.evaluate(() => window.moves), []);
+  if (screenshots) {
+    // Tall enough that the header does not cover any of it.
+    await page.setViewportSize({ width: 960, height: 4000 });
+    await picture("overlap");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.setViewportSize({ width: 390, height: 5000 });
+    await picture("overlap-dark-narrow");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
+  const overflows = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  assert.equal(overflows, false);
+
+  await reopen(overlapEntries, completed(overlapIntervals));
+  await checkMarks();
+  assert.equal(await check.isChecked(), false, "each recording starts with the check off");
+
+  // No text at all.
+  await reopen([], completed([{ startMs: 1937, endMs: 3405 }]));
+  await panel.getByText(labels.noSpeech).waitFor();
+  assert.equal(await rows.count(), 1);
+  await plays(() => reviews.click(), 937);
+
+  // Nothing marked, not checked, and failed are three different messages.
+  const results = [
+    [completed([]), labels.overlapUnmarked],
+    [{ state: "skipped" }, labels.overlapSkipped],
+    [{ state: "unavailable" }, labels.overlapUnavailable],
+  ];
+  for (const [overlap, message] of results) {
+    await reopen(overlapEntries, overlap);
+    for (const [, other] of results) {
+      assert.equal(await panel.getByText(other).count(), other === message ? 1 : 0);
+    }
+    assert.equal(await rows.count(), overlapEntries.length);
+    assert.equal(await panel.getByText(labels.overlapWarning).count(), 0);
+  }
+  await picture("overlap-unavailable");
+
+  // Without audio, the warnings stay but nothing can be played.
+  await page.evaluate(() => (window.playable = false));
+  await reopen(overlapEntries, completed(overlapIntervals));
+  await checkMarks();
+  assert.equal(await panel.getByRole("button").count(), 0);
+  await page.evaluate(() => (window.playable = true));
+
+  await reopen(overlapEntries, completed(overlapIntervals));
+  await page.evaluate(() => (window.unlocked = window.open = false));
+  await panel.waitFor({ state: "detached" });
+  assert.equal(await page.locator(".overlap").count(), 0);
+  console.log(`Overlapping voices passed (${labels.language})`);
 }

@@ -207,6 +207,18 @@ type TranscriptionMessages = {
   gap: (from: string, until: string) => string;
   playHint: string;
   playLine: (time: string) => string;
+  overlap: {
+    check: string;
+    about: string;
+    needsModel: string;
+    warning: string;
+    review: (time: string) => string;
+    /** What a saved transcript says about the check. Never call it safe. */
+    skipped: string;
+    unavailable: string;
+    marked: string;
+    unmarked: string;
+  };
   errors: Record<TranscriptionError, string>;
 };
 
@@ -506,6 +518,21 @@ export const messages: Record<Language, Messages> = {
         `The audio from ${from} to ${until} is missing or damaged, so it has no transcript.`,
       playHint: "Select a line to play the recording from there.",
       playLine: (time) => `Play ${time}`,
+      overlap: {
+        check: "Check for overlapping voices",
+        about: "Optional. Marks moments to listen to again. It does not change the text.",
+        needsModel:
+          "Optional. To use it, import the model under “Overlapping voices model (optional)” first.",
+        warning: "Voices may overlap",
+        review: (time) => `Review from ${time}`,
+        skipped: "This transcript was not checked for overlapping voices.",
+        unavailable:
+          "The app could not check for overlapping voices, so nothing is marked. The transcript was saved. Check the model under “Overlapping voices model (optional),” then transcribe again.",
+        marked:
+          "The check for overlapping voices can miss voices or mark background noise. Unmarked lines can also contain errors.",
+        unmarked:
+          "The check for overlapping voices marked nothing. It can miss voices, and unmarked lines can also contain errors.",
+      },
       errors: {
         locked:
           "Transcription stopped because the recording was locked. The recording was not changed. To try again, open it and transcribe it.",
@@ -879,6 +906,21 @@ export const messages: Record<Language, Messages> = {
         `El audio de ${from} a ${until} falta o está dañado, así que no tiene transcripción.`,
       playHint: "Elija una línea para reproducir la grabación desde ahí.",
       playLine: (time) => `Reproducir ${time}`,
+      overlap: {
+        check: "Detectar voces simultáneas",
+        about: "Opcional. Marca los momentos que conviene volver a escuchar. No cambia el texto.",
+        needsModel:
+          "Opcional. Para usarlo, primero importe el modelo en «Modelo para detectar voces simultáneas (opcional)».",
+        warning: "Puede que se escuchen varias voces a la vez",
+        review: (time) => `Escuchar desde ${time}`,
+        skipped: "En esta transcripción no se buscaron voces simultáneas.",
+        unavailable:
+          "No se pudieron buscar voces simultáneas, así que no hay nada marcado. La transcripción se guardó. Compruebe el modelo en «Modelo para detectar voces simultáneas (opcional)» y transcriba de nuevo.",
+        marked:
+          "El detector puede pasar por alto voces simultáneas o marcar ruido de fondo. Las líneas sin marca también pueden tener errores.",
+        unmarked:
+          "El detector no marcó voces simultáneas. Puede pasarlas por alto, y las líneas sin marca también pueden tener errores.",
+      },
       errors: {
         locked:
           "La transcripción se detuvo porque la grabación se bloqueó. La grabación no cambió. Para intentarlo de nuevo, ábrala y transcríbala.",

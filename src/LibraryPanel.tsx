@@ -34,10 +34,13 @@ type OpenSelection = { status: "open"; id: string; visit: VisitDetails };
 export function LibraryPanel({
   language,
   status,
+  canCheckOverlap,
   onChanged,
 }: {
   language: Language;
   status: LibraryStatus;
+  /** Whether the optional model has been added. */
+  canCheckOverlap: boolean;
   /** Asks Rust again after something here changed the library. */
   onChanged: () => Promise<void>;
 }) {
@@ -210,6 +213,7 @@ export function LibraryPanel({
                   busy={busy}
                   language={language}
                   libraryUnlocked={view?.unlocked === true}
+                  canCheckOverlap={canCheckOverlap}
                   listed={visit}
                   selection={
                     selection.status !== "none" && selection.id === visit.id ? selection : null
@@ -252,6 +256,7 @@ function VisitRow({
   busy,
   language,
   libraryUnlocked,
+  canCheckOverlap,
   listed,
   selection,
   transcription,
@@ -267,6 +272,7 @@ function VisitRow({
   busy: boolean;
   language: Language;
   libraryUnlocked: boolean;
+  canCheckOverlap: boolean;
   listed: ListedVisit;
   selection: Exclude<Selection, { status: "none" }> | null;
   transcription: TranscriptionStatus | null;
@@ -291,6 +297,7 @@ function VisitRow({
         <OpenVisit
           language={language}
           visit={selection.visit}
+          canCheckOverlap={canCheckOverlap}
           onDelete={onDelete}
           onClose={onClose}
           onSessionError={onSessionError}
@@ -466,12 +473,14 @@ function DeleteDialog({
 function OpenVisit({
   language,
   visit,
+  canCheckOverlap,
   onDelete,
   onClose,
   onSessionError,
 }: {
   language: Language;
   visit: VisitDetails;
+  canCheckOverlap: boolean;
   onDelete: () => void;
   onClose: () => void;
   onSessionError: (error: unknown) => void;
@@ -518,6 +527,7 @@ function OpenVisit({
       <TranscriptPanel
         language={language}
         visit={visit}
+        canCheckOverlap={canCheckOverlap}
         onPlayFrom={(positionMs) => player.current?.playFrom(positionMs)}
         onSessionError={onSessionError}
       />

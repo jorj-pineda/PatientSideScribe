@@ -220,6 +220,7 @@ export async function checkLibraryKey(page) {
           state: "ready",
           language: "en",
           entries: [{ kind: "speech", startMs: 0, endMs: 4000, text: " Imaginary words." }],
+          overlap: { state: "skipped" },
         }),
       };
       const quiet = /status$|^has_|^list_|^saved_|^transcript_used$|_consent$/;
