@@ -86,7 +86,7 @@ npm audit --package-lock-only --include=dev
 | Check | Fails when |
 |---|---|
 | Rust crates, once for each system | A crate has a security advisory, comes from outside crates.io, or is on the network list in [deny.toml](src-tauri/deny.toml) |
-| npm packages in the app | `package-lock.json` gains a production package that is not on the [reviewed list](.github/scripts/npm-packages.test.mjs), or Vite bundles JavaScript from outside the production packages in the lockfile |
+| npm packages in the app | `package-lock.json` gains a production package that is not on the [reviewed list](.github/scripts/npm-packages.test.mjs), or Vite bundles a package from `node_modules` missing from that production list in the app or a web worker |
 | `npm audit` | Any npm package has a known vulnerability, including development tools |
 
 `Cargo.lock` lists `reqwest` and `hyper`, but neither build uses them. The Rust check
@@ -101,6 +101,7 @@ These checks do not prove that the app stays offline. They cannot see:
   such as whisper.cpp.
 - Interface code that uses browser features such as `fetch` or `WebSocket`.
 - A network crate that is not on the list.
+- Copied source files or linked development packages outside `node_modules`.
 - Connections that the system webview or the Windows installer makes.
 
 The [roadmap](roadmap.md) requires a separate test that watches the installed app and its

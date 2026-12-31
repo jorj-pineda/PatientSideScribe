@@ -25,3 +25,22 @@ test("rejects a lazy import of a development package in the app", async () => {
     /Unreviewed package in app bundle: node_modules\/tool\/node_modules\/@example\/client/,
   );
 });
+
+test("rejects a development package bundled as a web worker", async () => {
+  await assert.rejects(
+    build({
+      logLevel: "silent",
+      build: { write: false },
+      plugins: [{
+        name: "simulate-worker",
+        enforce: "pre",
+        transform(code, id) {
+          if (id.endsWith("/src/main.tsx")) {
+            return code + '\nimport Worker from "../.github/scripts/test-worker.mjs?worker"; new Worker();';
+          }
+        },
+      }],
+    }),
+    /Unreviewed package in app bundle: node_modules\/vite/,
+  );
+});
