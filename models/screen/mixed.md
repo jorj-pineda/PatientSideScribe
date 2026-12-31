@@ -1,5 +1,58 @@
 # Turbo on two voices
 
+**Keep Turbo under evaluation.** When English and Mexican Spanish voices
+took turns, Turbo spelled 21 of 48 medication names correctly. When the
+same voices overlapped, it got 5 of 48. Only one overlapping bilingual
+pair retained both names. The recording remains essential for verification.
+
+## Results
+
+Both passes completed all 96 files. All 96 transcript pairs matched byte for
+byte despite changing the file order. The [counts and mix hashes](mixed-counts.csv)
+include each file once. In the 48 overlap files, both sources exceeded
+−40 dBFS RMS simultaneously for 0.74 to 1.30 seconds in 20 ms frames.
+
+Each row covers 12 pairs, 24 expected medication names, 24 expected doses
+and 12 negative phrases. Word errors are edits divided by reference words.
+The second word column gives credit for either sentence order in overlap.
+All other columns count matches.
+
+| First and second | Timing | Word edits | Either order | Names | Both names | Dose + unit | Negative phrase |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| English, Spanish | Turns | 47/144 | | 10 | 1 | 19 | 4 |
+| English, Spanish | Overlap | 212/144 | 212/144 | 1 | 0 | 6 | 5 |
+| Spanish, English | Turns | 41/144 | | 11 | 1 | 11 | 9 |
+| Spanish, English | Overlap | 92/144 | 89/144 | 4 | 1 | 10 | 2 |
+| English, English | Turns | 16/156 | | 13 | 1 | 24 | 12 |
+| English, English | Overlap | 49/156 | 49/156 | 6 | 0 | 17 | 10 |
+| Spanish, Spanish | Turns | 21/132 | | 10 | 0 | 22 | 10 |
+| Spanish, Spanish | Overlap | 73/132 | 73/132 | 2 | 0 | 9 | 5 |
+
+Bilingual word error rose from 30.6% to 105.6% (104.5% allowing either
+order). Insertions can push the rate above 100%. In file 023, Turbo repeated
+“Let her hit an Instagram” 26 times, accounting for much of the increase.
+The main table retains that pair. As a sensitivity check, removing both
+022 and 023 gives 88/275 edits (32.0%) versus 166/275 (60.4%) allowing
+either order. Even with that allowance, 22 of 24 bilingual pairs had more
+errors under overlap, one tied and one improved.
+
+Same-language word error rose from 12.8% to 42.4%. Overlap made recognition
+harder even without switching languages. The sample reuses 48 source clips
+and two sentence frames per language. It cannot predict error rates in
+natural conversations or isolate the effect of a particular voice or speed.
+
+## What went wrong
+
+- File 011 introduced “20 milligrams” where both scripts said 15.
+- File 024 changed Spanish escitalopram to citalopram even with separate turns.
+- File 012 retained only the Spanish line and lost the English negative statement.
+
+The scorer expands “didn’t” to “did not” before matching. A missed phrase can mean an omission, a paraphrase or a spelling error.
+A matched phrase can still accompany a wrong drug. The dose check treats
+15, fifteen and quince as equivalent, and accepts mg, milligrams and
+miligramos. It rejects misspelled units. It cannot check dose changes
+because all scripts use the same amount.
+
 ## Protocol
 
 Use pinned Turbo in automatic language mode. Match every overlapping pair to

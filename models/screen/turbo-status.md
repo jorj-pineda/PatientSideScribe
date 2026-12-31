@@ -74,14 +74,14 @@ cannot establish an accuracy rate.
 | Roadmap asks for | Status |
 | --- | --- |
 | English and Mexican Spanish | Tested with synthetic voices only |
-| Mixed English and Spanish in one visit | One sequential example above. No scored set. |
+| Mixed English and Spanish in one visit | [24 bilingual pairs](mixed.md) outside the app, plus the example above. |
 | Noise | Simulated reflections and colored noise at 15 dB only |
-| Overlapping voices | One example above. No scored set. |
+| Overlapping voices | [48 matched pairs](mixed.md) outside the app, plus the example above. |
 | Numbers, medication names, and negations | Tested. See the misses above. |
 | Text invented over silence | Tested. Both languages miss the target. |
 | Visits recorded by the app across a room, on both test computers | Not recorded yet |
 | Time and peak memory for an hour of audio on an 8 GB computer | Not measured |
-| Automatic language detection | Accuracy not scored |
+| Automatic language detection | [Two-voice screen](mixed.md) scored transcription in automatic mode. Language labels were not graded. |
 | Blind listening | Jorge accepted the [Skydive AI pass](blind-names.md) on 156 clips. No human review. |
 
 The scores at the top come from the whisper.cpp command line with Metal on one MacBook Pro with 16 GB.
