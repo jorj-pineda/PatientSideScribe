@@ -87,6 +87,42 @@ On December 30, 2026, both passed on a MacBook Pro with an M1 Pro, using synthet
 (turns). The model marked 1.887 to 3.473 seconds in the first and nothing in the second. Two clips say
 nothing about accuracy in a real visit. The check has not run on Windows.
 
+## Measure an hour of audio
+
+This test joins the 96 synthetic clips of the [two-voice screen](screen/mixed.md) into one encrypted
+visit of exactly 3,600 seconds and transcribes it with detected languages. It runs only on macOS.
+It checks each clip against [mixed-counts.csv](screen/mixed-counts.csv). It fails if the saved transcript
+has a gap or a pause of 30 seconds. It prints times, memory, counts, and digests, but no text.
+
+Set `PSS_CHECK_OVERLAP` to `on` or `off`. Run the test once per process, because the peak covers the
+whole process. Close other heavy programs first. For a short trial, set `PSS_HOUR_SECONDS=60`.
+
+```sh
+PSS_TURBO_MODEL="/path/to/ggml-large-v3-turbo.bin" \
+PSS_OVERLAP_MODEL="/path/to/model.onnx" \
+PSS_VOICES="/path/to/clips" \
+PSS_CHECK_OVERLAP=off \
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe \
+  whisper::tests::hour::measures_an_hour_of_synthetic_voices_with_the_real_models \
+  -- --exact --ignored --nocapture
+```
+
+The time runs from the start of the job, including checking and loading the models, until the
+encrypted transcript is saved. `peakRssBytes` leaves out memory that macOS compressed or moved to disk.
+`peakFootprintBytes` includes it, so compare that number with a computer's memory.
+
+On December 31, 2026, the test ran once each way on a MacBook Pro with an M1 Pro, 16 GB of memory, and
+macOS 26.7.3. Other programs were compiling at the same time, and far more of them during the second run.
+
+| Check | Time | Peak RSS | Peak footprint | Marks |
+|---|---|---|---|---|
+| Off | 1,448.9 s | 3.93 GB | 3.92 GB | None |
+| On | 2,575.5 s | 3.81 GB | 3.96 GB | 272 |
+
+Both runs took less time than the recording lasts and saved the same text and times. **They do not show
+how much time the check adds.** That needs repeated runs on a quiet computer. These numbers
+say nothing about a computer with 8 GB of memory, and the test does not measure accuracy.
+
 ## Updating a candidate
 
 Check the [converted models](https://huggingface.co/ggerganov/whisper.cpp)

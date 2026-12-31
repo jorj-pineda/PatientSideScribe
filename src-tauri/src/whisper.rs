@@ -378,4 +378,224 @@ mod tests {
         }
         assert_eq!(texts[0], texts[1], "the check changed the text");
     }
+
+    #[cfg(target_os = "macos")]
+    mod hour {
+        use std::time::SystemTime;
+
+        use sha2::{Digest, Sha256};
+
+        use super::*;
+
+        /// The clips of the two-voice study, checked against
+        /// `models/screen/mixed-counts.csv`. Each neighbour has another pair of
+        /// languages, and turns alternate with overlapping voices.
+        fn study_clips(folder: &Path) -> Vec<PathBuf> {
+            let rows: Vec<Vec<&str>> = include_str!("../../models/screen/mixed-counts.csv")
+                .lines()
+                .skip(1)
+                .map(|row| row.split(',').collect())
+                .collect();
+            assert_eq!(rows.len(), 96);
+            (0..rows.len())
+                .map(|n| {
+                    let row = &rows[n * 25 % rows.len()];
+                    assert_eq!(row[2], ["turns", "overlap"][n % 2]);
+                    let clip = folder.join(row[0]);
+                    let digest = Sha256::digest(fs::read(&clip).unwrap());
+                    assert_eq!(hex(&digest), row[12], "{} changed", row[0]);
+                    clip
+                })
+                .collect()
+        }
+
+        fn hex(bytes: &[u8]) -> String {
+            bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        }
+
+        struct Usage {
+            /// The most memory this process has had in RAM, in bytes. Leaves out
+            /// what macOS compressed or moved to disk.
+            peak_rss: i64,
+            /// The same with those pages, as Activity Monitor counts memory.
+            peak_footprint: u64,
+            cpu_seconds: f64,
+        }
+
+        fn usage() -> Usage {
+            // SAFETY: Each call fills in the zeroed struct of the type it expects.
+            let (usage, info) = unsafe {
+                let mut usage: libc::rusage = std::mem::zeroed();
+                assert_eq!(libc::getrusage(libc::RUSAGE_SELF, &mut usage), 0);
+                let mut info: libc::rusage_info_v4 = std::mem::zeroed();
+                let buffer = (&raw mut info).cast();
+                let flavor = libc::RUSAGE_INFO_V4;
+                assert_eq!(libc::proc_pid_rusage(libc::getpid(), flavor, buffer), 0);
+                (usage, info)
+            };
+            let seconds = |time: libc::timeval| time.tv_sec as f64 + f64::from(time.tv_usec) / 1e6;
+            Usage {
+                peak_rss: usage.ru_maxrss,
+                peak_footprint: info.ri_lifetime_max_phys_footprint,
+                cpu_seconds: seconds(usage.ru_utime) + seconds(usage.ru_stime),
+            }
+        }
+
+        /// Measures one transcription of synthetic voices, an hour long unless
+        /// `PSS_HOUR_SECONDS` says otherwise. Run it alone, because the peak covers the
+        /// whole process. Prints numbers and digests, never text, and prints `MEASURED`
+        /// only after the saved transcript passed every check.
+        #[test]
+        #[ignore = "needs PSS_TURBO_MODEL, PSS_OVERLAP_MODEL, PSS_VOICES, and PSS_CHECK_OVERLAP"]
+        fn measures_an_hour_of_synthetic_voices_with_the_real_models() {
+            const PART: usize = 5 * SPEECH_RATE as usize;
+            let check = match env::var("PSS_CHECK_OVERLAP").as_deref() {
+                Ok("on") => true,
+                Ok("off") => false,
+                other => panic!("PSS_CHECK_OVERLAP is {other:?}, not on or off"),
+            };
+            let seconds: u32 = env::var("PSS_HOUR_SECONDS").map_or(3600, |s| s.parse().unwrap());
+            assert!(seconds > 0 && seconds.is_multiple_of(5));
+
+            let temporary = tempdir().unwrap();
+            let (home, data) = (temporary.path(), temporary.path().join("data"));
+            fs::create_dir_all(data.join("models")).unwrap();
+            // On APFS these copies share their blocks with the originals.
+            for (variable, file) in [
+                ("PSS_TURBO_MODEL", "ggml-large-v3-turbo.bin"),
+                ("PSS_OVERLAP_MODEL", "pyannote-segmentation-3.0.onnx"),
+            ] {
+                fs::copy(path(variable), data.join("models").join(file)).unwrap();
+            }
+            LIBRARY.install(home);
+            let writer = Writer::for_library(home, ID, &LIBRARY.identity.to_public());
+            let clips = study_clips(&path("PSS_VOICES"));
+            let mut samples = clips.iter().cycle().flat_map(|clip| {
+                let reader = hound::WavReader::open(clip).unwrap();
+                let spec = reader.spec();
+                assert_eq!((spec.channels, spec.sample_rate), (1, SPEECH_RATE));
+                reader.into_samples::<i16>().map(Result::unwrap)
+            });
+            let mut input = Sha256::new();
+            let mut written = 0;
+            for number in 1..=seconds / 5 {
+                let part: Vec<i16> = samples.by_ref().take(PART).collect();
+                assert_eq!(part.len(), PART);
+                for sample in &part {
+                    input.update(sample.to_le_bytes());
+                }
+                written += part.len();
+                let wav = numbered_wav(number, SPEECH_RATE, &part).unwrap();
+                writer.write(&audio_file(number), &wav);
+            }
+            assert_eq!(written, (seconds * SPEECH_RATE) as usize);
+            let input = hex(&input.finalize());
+
+            let models = ModelStore::pinned().unwrap();
+            let library = Library::new(NoSpeaker);
+            let visit = id(ID);
+            let open = || {
+                let passphrase = LIBRARY_PASSPHRASE.into();
+                library.unlock(home, passphrase, || false).unwrap();
+                library.open(home, &visit, None, || false).unwrap();
+            };
+            open();
+            let load = move |task: &Task| {
+                let whisper = Whisper::load(task, &data)?;
+                let overlap = if check {
+                    OverlapCheck::load(task, &data)
+                } else {
+                    OverlapCheck::Skipped
+                };
+                Ok((whisper, overlap))
+            };
+            let start = |unlocked, task| {
+                Job::start(unlocked, task, SpokenLanguage::Auto, StayAwake::begin, load)
+            };
+
+            let before = usage();
+            println!("start: overlap {check}, {seconds} s, input {input}");
+            let clock = SystemTime::now();
+            let began = Instant::now();
+            library
+                .transcribe(&visit, || models.begin(|| false), start)
+                .unwrap();
+            let mut shown = None;
+            loop {
+                // The idle lock would only hide the status, not stop the job.
+                library.keep_open(&visit).unwrap();
+                match library.transcription(&visit).unwrap().unwrap() {
+                    Status::Done => break,
+                    Status::Failed { error } => panic!("{error:?}"),
+                    Status::Transcribing { percent } if shown != Some(percent / 5) => {
+                        shown = Some(percent / 5);
+                        println!("{percent}% after {:.1} s", began.elapsed().as_secs_f64());
+                    }
+                    _ => thread::sleep(Duration::from_millis(20)),
+                }
+            }
+            let elapsed = began.elapsed().as_secs_f64();
+            let after = usage();
+            let by_clock = clock.elapsed().unwrap().as_secs_f64();
+            // `Instant` stands still while a Mac sleeps.
+            assert!((by_clock - elapsed).abs() < 2.0, "the computer slept");
+
+            library.lock();
+            open();
+            let SavedTranscript::Ready {
+                entries, overlap, ..
+            } = library.saved_transcript(&visit).unwrap()
+            else {
+                panic!("no transcript");
+            };
+            let mut heard_until = 0;
+            let mut longest_pause = 0;
+            let mut characters = 0;
+            for entry in &entries {
+                let Entry::Speech {
+                    start_ms,
+                    end_ms,
+                    text,
+                } = entry
+                else {
+                    panic!("a gap in whole audio");
+                };
+                longest_pause = longest_pause.max(start_ms.saturating_sub(heard_until));
+                heard_until = heard_until.max(*end_ms);
+                characters += text.chars().count();
+            }
+            let end = u64::from(seconds) * 1000;
+            assert!(heard_until <= end);
+            longest_pause = longest_pause.max(end - heard_until);
+            // Whisper hears 30 seconds at a time, so no window came back empty.
+            assert!(longest_pause < 30_000, "{longest_pause} ms without speech");
+            let text = hex(&Sha256::digest(serde_json::to_vec(&entries).unwrap()));
+            let (marks, marked_ms) = match &overlap {
+                Overlap::Skipped if !check => (0, 0),
+                Overlap::Completed { intervals, .. } if check && !intervals.is_empty() => (
+                    intervals.len(),
+                    intervals.iter().map(|i| i.end_ms - i.start_ms).sum::<u64>(),
+                ),
+                other => panic!("overlap {check} ended as {other:?}"),
+            };
+            let measured = serde_json::json!({
+                "overlap": check,
+                "audioSeconds": seconds,
+                "seconds": elapsed,
+                "cpuSeconds": after.cpu_seconds - before.cpu_seconds,
+                "peakRssBytes": after.peak_rss,
+                "baselineRssBytes": before.peak_rss,
+                "peakFootprintBytes": after.peak_footprint,
+                "baselineFootprintBytes": before.peak_footprint,
+                "inputSha256": input,
+                "entriesSha256": text,
+                "lines": entries.len(),
+                "characters": characters,
+                "longestPauseMs": longest_pause,
+                "marks": marks,
+                "markedMs": marked_ms,
+            });
+            println!("MEASURED {measured}");
+        }
+    }
 }
