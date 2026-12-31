@@ -200,8 +200,8 @@ canceling or failing at any stage loses no audio.
 
 ### Step 5. Release
 
-- [ ] Finish the one-page [threat model](docs/threat-model.md). It covers the library key. Add stolen files, synced copies, visible
-      dates and lengths, malware, lost secrets, model files, and native code.
+- [x] Document the [desktop threat model](docs/threat-model.md), including stolen and synced files,
+      visible dates and lengths, lost secrets, malware, model files, and native code.
 - [ ] Audit Rust and npm dependencies in CI.
 - [ ] Watch the installed app and all its child processes, including WebView2,
       with networking on, from first launch through deletion on each platform.
