@@ -11,6 +11,9 @@ const cases = [
     declined: "You chose not to record. Nothing was recorded or saved.",
     start: "Start recording",
     starting: "Starting…",
+    recording: "Recording",
+    lid: "So does closing the lid or choosing Sleep.",
+    maySleep: "The app could not keep the computer awake.",
     panels: ["Record a visit", "Your recordings", "Transcription model", "Overlapping voices model (optional)"],
   },
   {
@@ -23,6 +26,9 @@ const cases = [
     declined: "Eligió no grabar. No se grabó ni se guardó nada.",
     start: "Iniciar grabación",
     starting: "Iniciando…",
+    recording: "Grabando",
+    lid: "Si cierra la tapa o elige «Reposo» o «Suspender», también termina.",
+    maySleep: "La aplicación no pudo mantener activa la computadora.",
     panels: ["Grabar una consulta", "Sus grabaciones", "Modelo de transcripción", "Modelo para detectar voces simultáneas (opcional)"],
   },
 ];
@@ -32,9 +38,13 @@ export async function checkRecordingConsent(page) {
     let attempt = 0;
     let phase = "idle";
     window.calls = [];
+    window.maySleep = false;
+    window.beginCapture = () => (phase = "recording");
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
-        if (command === "recording_status") return { phase };
+        if (command === "recording_status") {
+          return { phase, elapsedMs: 0, level: 0, quiet: false, possibleGaps: 0, maySleep: window.maySleep };
+        }
         if (command === "library_status") {
           return { keyState: "ready", unlocked: false, transcription: null };
         }
@@ -99,6 +109,13 @@ export async function checkRecordingConsent(page) {
       confirmation: { attemptId: "3", promptVersion: "recording-1", acknowledged: true },
     }]);
     assert.deepEqual(await page.evaluate(() => window.calls), expected);
+
+    await page.evaluate(() => window.beginCapture());
+    await page.getByRole("heading", { name: labels.recording, exact: true }).waitFor();
+    await page.getByText(labels.lid).waitFor();
+    assert.equal(await page.getByText(labels.maySleep).count(), 0);
+    await page.evaluate(() => (window.maySleep = true));
+    await page.getByText(labels.maySleep).waitFor();
     console.log(`Recording consent passed (${labels.language})`);
   }
 }

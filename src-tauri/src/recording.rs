@@ -99,6 +99,8 @@ pub struct Progress {
     /// No sound for a few seconds, as with a muted microphone.
     quiet: bool,
     possible_gaps: u32,
+    /// The computer may go to sleep on its own, which ends the recording.
+    may_sleep: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -153,6 +155,10 @@ pub trait Microphone: Send + Sync {
     /// without listening once `sink.ended()`.
     fn open(&self, consent: &ConsentReceipt, sink: Sink) -> Result<OpenInput, Interruption>;
 }
+
+/// Asks the system not to sleep. Dropping the result ends the request, and
+/// `None` means that the system refused.
+type StayAwakeRequest = dyn Fn() -> Option<Box<dyn Any>> + Send + Sync;
 
 /// Dropping this closes the microphone.
 pub type OpenStream = Box<dyn Any + Send>;
@@ -317,6 +323,7 @@ impl Shared {
 pub struct Recorder {
     gate: ConsentGate,
     microphone: Arc<dyn Microphone>,
+    stay_awake: Arc<StayAwakeRequest>,
     shared: Arc<Shared>,
 }
 
@@ -332,10 +339,16 @@ impl Recorder {
         self.shared.changed.notify_all();
     }
 
-    pub fn new(microphone: impl Microphone + 'static) -> Self {
+    /// `stay_awake` runs on the recording thread, which holds the result only
+    /// while it captures audio.
+    pub fn new<A: 'static>(
+        microphone: impl Microphone + 'static,
+        stay_awake: impl Fn() -> Option<A> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             gate: ConsentGate::default(),
             microphone: Arc::new(microphone),
+            stay_awake: Arc::new(move || Some(Box::new(stay_awake()?))),
             shared: Arc::new(Shared {
                 session: Mutex::new(Session {
                     shutting_down: false,
@@ -383,10 +396,21 @@ impl Recorder {
         };
         let shared = self.shared.clone();
         let microphone = self.microphone.clone();
+        let stay_awake = self.stay_awake.clone();
         let spawned = thread::Builder::new()
             .name("recording".into())
             .spawn(move || {
-                let work = || record(&shared, &signals, &*microphone, &consent, home, &library);
+                let work = || {
+                    record(
+                        &shared,
+                        &signals,
+                        &*microphone,
+                        &*stay_awake,
+                        &consent,
+                        home,
+                        &library,
+                    )
+                };
                 let status = catch_unwind(AssertUnwindSafe(work)).unwrap_or(Status::Interrupted {
                     reason: Interruption::Unexpected,
                     saved: None,
@@ -476,6 +500,7 @@ fn record(
     shared: &Shared,
     signals: &Arc<Signals>,
     microphone: &dyn Microphone,
+    stay_awake: &StayAwakeRequest,
     consent: &ConsentReceipt,
     home: PathBuf,
     library: &pq::Recipient,
@@ -498,7 +523,7 @@ fn record(
     if !signals.ended() {
         match microphone.open(consent, sink) {
             Ok(input) => {
-                captured = capture(shared, signals, input, buffer, &mut visit);
+                captured = capture(shared, signals, stay_awake, input, buffer, &mut visit);
             }
             Err(reason) => signals.interrupt(reason),
         }
@@ -548,18 +573,24 @@ struct Capture {
 fn capture(
     shared: &Shared,
     signals: &Signals,
+    stay_awake: &StayAwakeRequest,
     input: OpenInput,
     mut buffer: Consumer<i16>,
     visit: &mut VisitFolder,
 ) -> Capture {
     let sample_rate = input.sample_rate;
     let segment_samples = SEGMENT_SECONDS * sample_rate as usize;
+    let awake = stay_awake();
+    let may_sleep = awake.is_none();
     {
         let mut session = shared.session();
         session.stream = Some(input.stream);
         // A stop during startup has already moved the status on.
         if session.status == Status::Starting {
-            session.status = Status::Recording(Progress::default());
+            session.status = Status::Recording(Progress {
+                may_sleep,
+                ..Progress::default()
+            });
         }
     }
     shared.changed.notify_all();
@@ -600,6 +631,7 @@ fn capture(
             level: meter.level,
             quiet: meter.quiet_samples > QUIET_SECONDS * u64::from(sample_rate),
             possible_gaps: signals.possible_gaps.load(Ordering::Relaxed),
+            may_sleep,
         };
         if let Status::Recording(shown) | Status::Stopping(shown) = &mut shared.session().status {
             *shown = progress;
@@ -672,6 +704,8 @@ pub(crate) mod tests {
     use crate::library_key::synthetic::{CODE, LIBRARY, PASSPHRASE};
     use crate::microphone;
     use crate::saved_visits::{self, synthetic::unlock, LibraryError};
+    #[cfg(any(target_os = "macos", windows))]
+    use crate::stay_awake::StayAwake;
 
     pub(crate) const RATE: u32 = 8000;
 
@@ -705,6 +739,25 @@ pub(crate) mod tests {
         /// Holds `open` back, like an unanswered permission prompt.
         prompt_unanswered: AtomicBool,
         sink: Mutex<Option<Sink>>,
+        refuses_to_stay_awake: bool,
+        /// Requests to stay awake that have not ended.
+        awake: Arc<AtomicUsize>,
+    }
+
+    /// Stands in for the request that keeps the computer awake.
+    struct Awake(Arc<AtomicUsize>);
+
+    impl Awake {
+        fn begin(requests: Arc<AtomicUsize>) -> Self {
+            requests.fetch_add(1, Ordering::SeqCst);
+            Self(requests)
+        }
+    }
+
+    impl Drop for Awake {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 
     struct Listening(Arc<AtomicBool>);
@@ -751,10 +804,19 @@ pub(crate) mod tests {
         }
 
         fn with(state: FakeState) -> Self {
+            let (refuses, awake) = (state.refuses_to_stay_awake, state.awake.clone());
+            let stay_awake = move || (!refuses).then(|| Awake::begin(awake.clone()));
+            Self::staying_awake_with(state, stay_awake)
+        }
+
+        fn staying_awake_with<A: 'static>(
+            state: FakeState,
+            stay_awake: impl Fn() -> Option<A> + Send + Sync + 'static,
+        ) -> Self {
             let microphone = FakeMicrophone(Arc::new(state));
             Self {
                 home: with_library(tempdir().unwrap()),
-                recorder: Recorder::new(microphone.clone()),
+                recorder: Recorder::new(microphone.clone(), stay_awake),
                 microphone,
             }
         }
@@ -764,10 +826,13 @@ pub(crate) mod tests {
         }
 
         fn recording_with(state: FakeState) -> Self {
-            let rig = Self::with(state);
-            rig.start(&rig.answer(true)).unwrap();
-            rig.wait_for(|status| matches!(status, Status::Recording(_)));
-            rig
+            Self::with(state).started()
+        }
+
+        fn started(self) -> Self {
+            self.start(&self.answer(true)).unwrap();
+            self.wait_for(|status| matches!(status, Status::Recording(_)));
+            self
         }
 
         fn answer(&self, acknowledged: bool) -> Confirmation {
@@ -2029,6 +2094,141 @@ pub(crate) mod tests {
         let ciphertext = fs::read(folder.join("audio-000003.wav.age.partial")).unwrap();
         let wav = age::decrypt(&open_key(folder), &ciphertext).ok()?;
         Some(samples_in(&wav))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn keeps_computer_awake() -> bool {
+        let owner = format!("pid {}(", process::id());
+        system_report("pmset", &["-g", "assertions"])
+            .lines()
+            .any(|line| line.contains(&owner) && line.contains("PreventUserIdleSystemSleep"))
+    }
+
+    #[cfg(windows)]
+    fn keeps_computer_awake() -> bool {
+        let program = env::current_exe().unwrap();
+        let name = program.file_name().unwrap().to_str().unwrap();
+        system_report("powercfg", &["/requests"]).contains(name)
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn system_report(command: &str, args: &[&str]) -> String {
+        let output = Command::new(command).args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// Ends recordings in different ways and asks `is_awake` before, during,
+    /// and after each one.
+    fn assert_awake_only_while_recording(
+        rig: impl Fn(FakeState) -> Rig,
+        is_awake: impl Fn(&Rig) -> bool,
+    ) {
+        let waiting = rig(FakeState {
+            prompt_unanswered: true.into(),
+            ..FakeState::default()
+        });
+        waiting.start(&waiting.answer(true)).unwrap();
+        assert!(!is_awake(&waiting));
+        waiting.recorder.stop();
+        waiting.wait_until_ended();
+        assert!(!is_awake(&waiting));
+
+        type End = fn(&Rig);
+        let endings: [(&str, End); 5] = [
+            ("stopped", |rig| rig.recorder.stop()),
+            ("disconnected", |rig| {
+                microphone::report(&rig.signals(), ErrorKind::DeviceNotAvailable);
+            }),
+            ("slept", |rig| rig.hear(60_000, &speech(RATE as usize))),
+            ("closed", |rig| rig.recorder.shut_down()),
+            ("storage failed", |rig| {
+                rig.hear(500, &speech(SEGMENT_SECONDS * RATE as usize));
+            }),
+        ];
+        for (name, end) in endings {
+            let full_disk = Fault::new(1, Stage::PartialWrite, Effect::DiskStaysFull);
+            let rig = rig(FakeState {
+                fault_on_recording_thread: (name == "storage failed").then_some(full_disk),
+                ..FakeState::default()
+            })
+            .started();
+            rig.hear(0, &speech(RATE as usize / 2));
+            let status = rig.wait_for(
+                |status| matches!(status, Status::Recording(progress) if progress.elapsed_ms == 500),
+            );
+            assert!(
+                matches!(status, Status::Recording(progress) if !progress.may_sleep),
+                "{status:?}"
+            );
+            assert!(is_awake(&rig), "{name}");
+            end(&rig);
+            rig.wait_until_ended();
+            assert!(!is_awake(&rig), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_computer_stays_awake_only_while_recording() {
+        assert_awake_only_while_recording(Rig::with, |rig| {
+            rig.microphone.0.awake.load(Ordering::SeqCst) == 1
+        });
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    #[ignore = "asks the system about this whole process, so run it alone, and as an administrator on Windows"]
+    fn the_system_lists_the_request_only_while_recording() {
+        assert_awake_only_while_recording(
+            |state| Rig::staying_awake_with(state, StayAwake::begin),
+            |rig| {
+                if !matches!(rig.recorder.status(), Status::Recording(_)) {
+                    return keeps_computer_awake();
+                }
+                // A slow OS query must not trip the recording's input stall timer.
+                let query = thread::spawn(keeps_computer_awake);
+                let mut at_ms = 500;
+                while !query.is_finished() {
+                    thread::sleep(Duration::from_millis(100));
+                    rig.hear(at_ms, &[0; 8]);
+                    at_ms += 1;
+                }
+                query.join().unwrap()
+            },
+        );
+    }
+
+    #[test]
+    fn a_refusal_to_stay_awake_warns_throughout_and_keeps_the_recording() {
+        let rig = Rig::with(FakeState {
+            refuses_to_stay_awake: true,
+            ..FakeState::default()
+        });
+        rig.start(&rig.answer(true)).unwrap();
+        // Checks every status it sees, including the first.
+        let recorded = |elapsed_ms| {
+            rig.wait_for(|status| {
+                let Status::Recording(progress) = status else {
+                    assert_eq!(*status, Status::Starting);
+                    return false;
+                };
+                assert!(progress.may_sleep, "{status:?}");
+                progress.elapsed_ms == elapsed_ms
+            });
+        };
+        recorded(0);
+        let audio = speech(RATE as usize);
+        for (index, buffer) in audio.chunks(RATE as usize / 2).enumerate() {
+            let start = index as u64 * 500;
+            rig.hear(start, buffer);
+            recorded(start + 500);
+        }
+
+        rig.recorder.stop();
+        let Status::Finished { saved } = rig.wait_until_ended() else {
+            panic!("{:?}", rig.recorder.status());
+        };
+        assert_eq!(open_visit(&saved.folder).segments, [audio]);
     }
 
     #[test]

@@ -154,7 +154,11 @@ To restore, quit the app and copy the whole folder back. Do not mix files from t
    runs, or saves. Click it to stop or cancel from another app. The labels are in
    English and Spanish, and the menu shows nothing about the visit. If the app
    cannot show the icon, it tells you to stop from its window.
-6. Select **Stop recording**. The app shows the folder with your recording.
+6. Keep the lid open. The app asks the computer to stay awake while it records.
+   The screen can still turn off and lock. Closing the lid or choosing Sleep
+   ends the recording. If the system refuses the request, the app warns you and
+   keeps recording.
+7. Select **Stop recording**. The app shows the folder with your recording.
 
 Rust opens the microphone only after it uses up your confirmation, and each
 confirmation works once. The prompt wording has not had external review.
@@ -313,6 +317,10 @@ you move it. Copies made by backup software stay after you delete a recording.
 - On Windows, the app syncs each encrypted recording file and asks Windows
   to write its final name to disk before returning. The newest files may
   still be missing after a power loss.
+- On macOS and hosted Windows, a test confirms that the system lists the app's
+  request to stay awake during a synthetic recording and drops it afterward.
+  We haven't tested an hour with the screen locked. Windows laptops may still
+  sleep on battery power.
 - The menu bar icon has been tested on one Mac with synthetic audio. macOS can hide
   icons when the menu bar is full, and the app cannot tell. The same control
   is built for the Windows system tray but has not run on Windows. Windows
@@ -421,7 +429,8 @@ encrypted, and shows none of its text until you unlock the library. The list und
 shows the progress and lets you cancel.
 
 The app asks the computer not to fall asleep while it transcribes. Closing the lid or choosing
-Sleep still pauses the work. We checked the request on one Mac, and it has not run on Windows.
+Sleep still pauses the work. We verified the request during transcription on one Mac.
+We have yet to test transcription on a physical Windows computer.
 
 Transcription stops if you lock the library, start a recording, or quit. For an older recording
 with its own passphrase, it also stops if you close that recording or open another. The app drops
