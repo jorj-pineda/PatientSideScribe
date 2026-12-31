@@ -22,11 +22,13 @@ pub enum Effect {
     FailOnce(io::ErrorKind),
     DiskStaysFull,
     Exit(i32),
+    /// Skips the cleanup after a failed call, as a crash would.
+    Panic,
 }
 
 #[derive(Debug, Clone)]
 pub struct Fault {
-    segment: u32,
+    part: u32,
     stage: Stage,
     effect: Effect,
     hits: Arc<AtomicUsize>,
@@ -34,13 +36,13 @@ pub struct Fault {
 
 thread_local! {
     static INSTALLED: RefCell<Option<Fault>> = const { RefCell::new(None) };
-    static SEGMENT: Cell<u32> = const { Cell::new(0) };
+    static PART: Cell<u32> = const { Cell::new(0) };
 }
 
 impl Fault {
-    pub fn new(segment: u32, stage: Stage, effect: Effect) -> Self {
+    pub fn new(part: u32, stage: Stage, effect: Effect) -> Self {
         Self {
-            segment,
+            part,
             stage,
             effect,
             hits: Arc::default(),
@@ -51,21 +53,27 @@ impl Fault {
         INSTALLED.set(Some(self.clone()));
     }
 
+    pub fn clear() {
+        INSTALLED.set(None);
+        PART.set(0);
+    }
+
     pub fn hits(&self) -> usize {
         self.hits.load(Ordering::SeqCst)
     }
 
     fn is_due(&self, stage: Stage) -> bool {
         match (self.hits(), self.effect) {
-            (0, _) => (SEGMENT.get(), stage) == (self.segment, self.stage),
+            (0, _) => (PART.get(), stage) == (self.part, self.stage),
             (_, Effect::DiskStaysFull) => stage == Stage::PartialWrite,
             _ => false,
         }
     }
 }
 
-pub fn saving_segment(number: u32) {
-    SEGMENT.set(number);
+/// Counts from 1. Before the first call, part 0 is being saved.
+pub fn saving_part(number: u32) {
+    PART.set(number);
 }
 
 pub fn check(stage: Stage) -> io::Result<()> {
@@ -93,5 +101,6 @@ fn happen(effect: Effect) -> io::Result<()> {
         Effect::FailOnce(kind) => Err(kind.into()),
         Effect::DiskStaysFull => Err(io::ErrorKind::StorageFull.into()),
         Effect::Exit(code) => process::exit(code),
+        Effect::Panic => panic!("synthetic crash"),
     }
 }

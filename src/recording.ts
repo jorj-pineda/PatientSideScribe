@@ -4,7 +4,7 @@ import { consentPromptVersion } from "./i18n";
 /** Matches `StartError` and `ConsentError` in `src-tauri/src`. */
 const startErrors = [
   "alreadyRecording",
-  "passphraseTooShort",
+  "libraryNotReady",
   "notPending",
   "notAcknowledged",
   "unavailable",
@@ -85,11 +85,8 @@ export const cancelConsent = ({ attemptId }: ConsentPrompt) =>
 /** The microphone that a recording would use now, or null if there is none. */
 export const microphoneName = () => invoke<string | null>("microphone_name");
 
-export const startRecording = (
-  prompt: ConsentPrompt,
-  acknowledged: boolean,
-  passphrase: string,
-) => invoke<void>("start_recording", { confirmation: { ...prompt, acknowledged }, passphrase });
+export const startRecording = (prompt: ConsentPrompt, acknowledged: boolean) =>
+  invoke<void>("start_recording", { confirmation: { ...prompt, acknowledged } });
 
 export const stopRecording = () => invoke<void>("stop_recording");
 

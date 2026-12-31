@@ -1,46 +1,64 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { formatTime, type Language, type LibraryMessage, messages } from "./i18n";
+import { LibraryKey } from "./LibraryKey";
 import {
+  closeVisit,
+  deleteLockedVisit,
   deleteVisit,
   type ListedVisit,
   type Listing,
   listVisits,
-  lockVisit,
+  openVisit,
   playbackStatus,
   toLibraryError,
-  unlockVisit,
   type VisitDetails,
 } from "./library";
 import { PassphraseField, takeSecrets } from "./PassphraseField";
+import { cancelTranscription, type TranscriptionStatus } from "./transcription";
+import { TranscriptPanel } from "./TranscriptPanel";
+import type { LibraryStatus } from "./useLibraryStatus";
 import { clockMs } from "./visit";
-import { VisitPlayer } from "./VisitPlayer";
+import { type PlayerControls, VisitPlayer } from "./VisitPlayer";
 
 const lockCheckMs = 1000;
 
-/** At most one visit is selected, and Rust holds at most one key. */
+/** At most one visit is selected, and Rust opens at most one. */
 type Selection =
   | { status: "none" }
-  | { status: "asking" | "unlocking" | "deleting"; id: string }
+  | { status: "asking" | "opening" | "deleting"; id: string }
   | OpenSelection;
 
 type OpenSelection = { status: "open"; id: string; visit: VisitDetails };
 
 /** Mounted only while nothing records, so it reads the list again afterward. */
-export function LibraryPanel({ language }: { language: Language }) {
+export function LibraryPanel({
+  language,
+  status,
+  canCheckOverlap,
+  onChanged,
+}: {
+  language: Language;
+  status: LibraryStatus;
+  /** Whether the optional model has been added. */
+  canCheckOverlap: boolean;
+  /** Asks Rust again after something here changed the library. */
+  onChanged: () => Promise<void>;
+}) {
   const text = messages[language].library;
   const [listing, setListing] = useState<Listing | null>(null);
   const [selection, setSelection] = useState<Selection>({ status: "none" });
   const latestSelection = useRef(selection);
   const [message, setMessage] = useState<LibraryMessage | null>(null);
-  const panelRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
   const headingId = useId();
-  const busy = selection.status === "unlocking" || selection.status === "deleting";
+  const busy = selection.status === "opening" || selection.status === "deleting";
+  const view = status.state === "known" ? status.view : null;
 
   // The control that started a task is often gone when it ends.
   useEffect(() => {
     const focused = document.activeElement;
-    if (!message || (focused !== document.body && !panelRef.current?.contains(focused))) return;
+    if (!message || (focused !== document.body && !listRef.current?.contains(focused))) return;
     messageRef.current?.focus();
   }, [message]);
 
@@ -73,6 +91,13 @@ export function LibraryPanel({ language }: { language: Language }) {
     };
   }, [selection]);
 
+  // Whichever answer comes first takes the visit off the page.
+  useEffect(() => {
+    if (view?.unlocked === false && selection.status === "open" && selection.visit.key === "library") {
+      select({ status: "none" });
+    }
+  }, [view, selection]);
+
   function select(next: Selection) {
     latestSelection.current = next;
     setSelection(next);
@@ -81,12 +106,14 @@ export function LibraryPanel({ language }: { language: Language }) {
   function closeIfStillSelected(opened: OpenSelection, error: unknown) {
     if (latestSelection.current !== opened) return;
     const key = toLibraryError(error);
-    if (key === "locked") {
-      select({ status: "none" });
-      setMessage({ kind: "error", key });
-    } else {
-      void lock({ status: "none" }, { kind: "error", key });
+    if (key !== "locked") {
+      void close({ status: "none" }, { kind: "error", key });
+      return;
     }
+    select({ status: "none" });
+    // `LibraryKey` says it when the library itself locked.
+    if (opened.visit.key === "passphrase") setMessage({ kind: "error", key });
+    void onChanged();
   }
 
   function fail(error: unknown) {
@@ -102,103 +129,125 @@ export function LibraryPanel({ language }: { language: Language }) {
         before === latestSelection.current &&
         !updated.visits.some((v) => v.id === before.id)
       ) {
-        await lockVisit();
+        await closeVisit();
         if (before === latestSelection.current) select({ status: "none" });
       }
       setListing(updated);
     } catch (error) {
       fail(error);
     }
+    await onChanged();
   }
 
-  async function lock(next: Selection, success: LibraryMessage | null) {
+  async function close(next: Selection, result: LibraryMessage | null) {
     setMessage(null);
     try {
-      await lockVisit();
+      await closeVisit();
       select(next);
-      setMessage(success);
+      setMessage(result);
     } catch (error) {
       fail(error);
     }
   }
 
-  async function unlock(id: string, passphrase: string) {
+  async function open({ id, key }: ListedVisit, passphrase: string | null) {
     setMessage(null);
-    select({ status: "unlocking", id });
+    select({ status: "opening", id });
     try {
-      select({ status: "open", id, visit: await unlockVisit(id, passphrase) });
+      select({ status: "open", id, visit: await openVisit(id, passphrase) });
     } catch (error) {
-      select({ status: "asking", id });
+      select(key === "passphrase" ? { status: "asking", id } : { status: "none" });
       fail(error);
     }
   }
 
-  async function remove(id: string) {
+  async function remove(id: string, work: (id: string) => Promise<void>) {
     setMessage(null);
     select({ status: "deleting", id });
     try {
-      await deleteVisit(id);
+      await work(id);
       setMessage({ kind: "success", key: "deleted" });
     } catch (error) {
       fail(error);
     }
-    // Rust locks the visit even if it could not delete it.
+    // Rust closes the visit even if it could not delete it.
     select({ status: "none" });
     await refresh();
   }
 
-  return (
-    <section ref={panelRef} className="card panel library" aria-labelledby={headingId}>
-      <h2 id={headingId}>{text.heading}</h2>
-      <p>{text.about}</p>
-      <p role="status" className="task">
-        {selection.status === "unlocking" && text.unlocking}
-        {selection.status === "deleting" && text.deleting}
-      </p>
-      <div role="status">
-        {message && (
-          <p ref={messageRef} tabIndex={-1} className={`message ${message.kind}`}>
-            {message.kind === "error" ? text.errors[message.key] : text.successes[message.key]}
-          </p>
-        )}
-      </div>
+  async function cancelJob(id: string) {
+    try {
+      await cancelTranscription(id);
+    } catch (error) {
+      fail(error);
+    }
+    await onChanged();
+  }
 
-      {listing && listing.visits.length === 0 && <p>{text.empty}</p>}
-      {listing && listing.visits.length > 0 && (
-        <>
-          <p className="secondary">{text.estimates}</p>
-          <ol className="visits">
-            {listing.visits.map((visit) => (
-              <VisitRow
-                key={visit.id}
-                busy={busy}
-                language={language}
-                listed={visit}
-                selection={selection.status !== "none" && selection.id === visit.id ? selection : null}
-                onChoose={() => void lock({ status: "asking", id: visit.id }, null)}
-                onCancel={() => {
-                  setMessage(null);
-                  select({ status: "none" });
-                }}
-                onUnlock={(passphrase) => void unlock(visit.id, passphrase)}
-                onLock={() =>
-                  void lock({ status: "none" }, { kind: "success", key: "locked" })
-                }
-                onDelete={() => void remove(visit.id)}
-                onPlaybackError={(error) => {
-                  if (selection.status === "open") closeIfStillSelected(selection, error);
-                }}
-              />
-            ))}
-          </ol>
-        </>
-      )}
-      {listing && listing.skipped > 0 && (
-        <p className="message error">{text.skipped(listing.skipped)}</p>
-      )}
-      <button type="button" disabled={busy} onClick={() => void refresh()}>
-        {text.refresh}
-      </button>
+  return (
+    <section className="card panel library" aria-labelledby={headingId}>
+      <h2 id={headingId}>{text.heading}</h2>
+      <LibraryKey language={language} status={status} onChanged={onChanged} />
+
+      <div ref={listRef} className="recordings">
+        <p role="status" className="task">
+          {selection.status === "opening" && text.opening}
+          {selection.status === "deleting" && text.deleting}
+        </p>
+        <div role="status">
+          {message && (
+            <p ref={messageRef} tabIndex={-1} className={`message ${message.kind}`}>
+              {message.kind === "error" ? text.errors[message.key] : text.successes[message.key]}
+            </p>
+          )}
+        </div>
+
+        {listing && listing.visits.length === 0 && <p>{text.empty}</p>}
+        {listing && listing.visits.length > 0 && (
+          <>
+            <p className="secondary">{text.estimates}</p>
+            <ol className="visits">
+              {listing.visits.map((visit) => (
+                <VisitRow
+                  key={visit.id}
+                  busy={busy}
+                  language={language}
+                  libraryUnlocked={view?.unlocked === true}
+                  canCheckOverlap={canCheckOverlap}
+                  listed={visit}
+                  selection={
+                    selection.status !== "none" && selection.id === visit.id ? selection : null
+                  }
+                  transcription={
+                    view?.transcription?.visitId === visit.id ? view.transcription.status : null
+                  }
+                  onAsk={() => void close({ status: "asking", id: visit.id }, null)}
+                  onCancel={() => {
+                    setMessage(null);
+                    select({ status: "none" });
+                  }}
+                  onCancelTranscription={() => void cancelJob(visit.id)}
+                  onOpen={(passphrase) => void open(visit, passphrase)}
+                  onClose={() =>
+                    void close({ status: "none" }, { kind: "success", key: "closed" })
+                  }
+                  onDelete={() => void remove(visit.id, deleteVisit)}
+                  onDeleteLocked={() => void remove(visit.id, deleteLockedVisit)}
+                  onSessionError={(error) => {
+                    if (selection.status === "open") closeIfStillSelected(selection, error);
+                  }}
+                />
+              ))}
+            </ol>
+          </>
+        )}
+        {listing && listing.skipped > 0 && (
+          <p className="message error">{text.skipped(listing.skipped)}</p>
+        )}
+        <button type="button" disabled={busy} onClick={() => void refresh()}>
+          {text.refresh}
+        </button>
+      </div>
     </section>
   );
 }
@@ -206,74 +255,88 @@ export function LibraryPanel({ language }: { language: Language }) {
 function VisitRow({
   busy,
   language,
+  libraryUnlocked,
+  canCheckOverlap,
   listed,
   selection,
-  onChoose,
+  transcription,
+  onAsk,
   onCancel,
-  onUnlock,
-  onLock,
+  onCancelTranscription,
+  onOpen,
+  onClose,
   onDelete,
-  onPlaybackError,
+  onDeleteLocked,
+  onSessionError,
 }: {
   busy: boolean;
   language: Language;
+  libraryUnlocked: boolean;
+  canCheckOverlap: boolean;
   listed: ListedVisit;
   selection: Exclude<Selection, { status: "none" }> | null;
-  onChoose: () => void;
+  transcription: TranscriptionStatus | null;
+  onAsk: () => void;
   onCancel: () => void;
-  onUnlock: (passphrase: string) => void;
-  onLock: () => void;
+  onCancelTranscription: () => void;
+  onOpen: (passphrase: string | null) => void;
+  onClose: () => void;
   onDelete: () => void;
-  onPlaybackError: (error: unknown) => void;
+  onDeleteLocked: () => void;
+  onSessionError: (error: unknown) => void;
 }) {
   const text = messages[language].library;
   const titleId = useId();
-  const buttonId = useId();
-  const open = selection?.status === "open";
+  const openId = useId();
+  const deleteId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  if (selection?.status === "open") {
+    return (
+      <li>
+        <OpenVisit
+          language={language}
+          visit={selection.visit}
+          canCheckOverlap={canCheckOverlap}
+          onDelete={onDelete}
+          onClose={onClose}
+          onSessionError={onSessionError}
+        />
+      </li>
+    );
+  }
+
+  const about =
+    listed.fileDateUnixMs === null
+      ? text.unknownDate
+      : text.startedAbout(formatTime(listed.fileDateUnixMs, language, "short"));
+  const length =
+    listed.audioFiles === 0 ? text.noAudioFiles : text.upTo(clockMs(listed.maxDurationMs));
+  const asking = selection !== null && listed.key === "passphrase";
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const [passphrase] = takeSecrets(event.currentTarget, ["passphrase"]);
-    onUnlock(passphrase);
+    onOpen(passphrase);
   }
 
   return (
     <li>
-      {selection?.status === "open" ? (
-        <OpenVisit
+      <div>
+        <h3 id={titleId}>{about}</h3>
+        <p className="secondary">{length}</p>
+        {!listed.hasEndFile && <p className="secondary">{text.noEndFile}</p>}
+        {listed.key === "passphrase" && <p className="secondary">{text.ownPassphrase}</p>}
+        {listed.key === "unknown" && <p className="message error">{text.unknownKey}</p>}
+      </div>
+      {transcription && (
+        <ClosedTranscription
           language={language}
-          visit={selection.visit}
-          onDelete={onDelete}
-          onLock={onLock}
-          onPlaybackError={onPlaybackError}
+          status={transcription}
+          onCancel={onCancelTranscription}
         />
-      ) : (
-        <div>
-          <h3 id={titleId}>
-            {listed.fileDateUnixMs === null
-              ? text.unknownDate
-              : text.startedAbout(formatTime(listed.fileDateUnixMs, language, "short"))}
-          </h3>
-          <p className="secondary">
-            {listed.audioFiles === 0
-              ? text.noAudioFiles
-              : text.upTo(clockMs(listed.maxDurationMs))}
-          </p>
-          {!listed.hasEndFile && <p className="secondary">{text.noEndFile}</p>}
-        </div>
       )}
-      {!selection && (
-        <button
-          id={buttonId}
-          type="button"
-          disabled={busy}
-          aria-labelledby={`${buttonId} ${titleId}`}
-          onClick={onChoose}
-        >
-          {text.choose}
-        </button>
-      )}
-      {selection && !open && (
+      {asking && (
         <form aria-labelledby={titleId} onSubmit={submit}>
           <fieldset disabled={busy}>
             <PassphraseField
@@ -293,29 +356,140 @@ function VisitRow({
           </fieldset>
         </form>
       )}
+      {!asking && (
+        <div className="actions">
+          {(listed.key === "passphrase" || (listed.key === "library" && libraryUnlocked)) && (
+            <button
+              id={openId}
+              type="button"
+              disabled={busy}
+              aria-labelledby={`${openId} ${titleId}`}
+              onClick={() => (listed.key === "passphrase" ? onAsk() : onOpen(null))}
+            >
+              {listed.key === "passphrase" ? text.choose : text.open}
+            </button>
+          )}
+          <button
+            id={deleteId}
+            type="button"
+            className="danger"
+            disabled={busy}
+            aria-labelledby={`${deleteId} ${titleId}`}
+            onClick={() => dialog.current?.showModal()}
+          >
+            {text.deleteLocked}
+          </button>
+        </div>
+      )}
+      <DeleteDialog
+        ref={dialog}
+        language={language}
+        title={text.deleteLockedTitle}
+        warning={text.deleteLockedWarning(about, length)}
+        onDelete={onDeleteLocked}
+      />
     </li>
+  );
+}
+
+/** Says how the work is going, and nothing about what was said. */
+function ClosedTranscription({
+  language,
+  status,
+  onCancel,
+}: {
+  language: Language;
+  status: TranscriptionStatus;
+  onCancel: () => void;
+}) {
+  const text = messages[language].transcription;
+  const progressId = useId();
+  const working = status.state === "loading" || status.state === "transcribing";
+  return (
+    <div className="closed-transcription">
+      <p role="status" className={`message ${status.state === "failed" ? "error" : ""}`}>
+        {status.state === "loading" && text.loading}
+        {status.state === "transcribing" && text.transcribing}
+        {status.state === "done" && text.done}
+        {status.state === "failed" && text.errors[status.error]}
+      </p>
+      {status.state === "transcribing" && (
+        <div className="transcription-progress">
+          <label htmlFor={progressId}>{text.progress}</label>
+          <progress id={progressId} max={100} value={status.percent} />
+          <span aria-hidden="true">{status.percent}%</span>
+        </div>
+      )}
+      {working && (
+        <button type="button" onClick={onCancel}>
+          {text.cancel}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function DeleteDialog({
+  ref,
+  language,
+  title,
+  warning,
+  onDelete,
+}: {
+  ref: RefObject<HTMLDialogElement | null>;
+  language: Language;
+  title: string;
+  warning: string;
+  onDelete: () => void;
+}) {
+  const text = messages[language].library;
+  const titleId = useId();
+  const textId = useId();
+  return (
+    <dialog ref={ref} className="card" aria-labelledby={titleId} aria-describedby={textId}>
+      <div>
+        <h2 id={titleId}>{title}</h2>
+        <p id={textId}>{warning}</p>
+        <div className="actions">
+          <button type="button" autoFocus onClick={() => ref.current?.close()}>
+            {text.keep}
+          </button>
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              ref.current?.close();
+              onDelete();
+            }}
+          >
+            {text.confirmDelete}
+          </button>
+        </div>
+      </div>
+    </dialog>
   );
 }
 
 function OpenVisit({
   language,
   visit,
+  canCheckOverlap,
   onDelete,
-  onLock,
-  onPlaybackError,
+  onClose,
+  onSessionError,
 }: {
   language: Language;
   visit: VisitDetails;
+  canCheckOverlap: boolean;
   onDelete: () => void;
-  onLock: () => void;
-  onPlaybackError: (error: unknown) => void;
+  onClose: () => void;
+  onSessionError: (error: unknown) => void;
 }) {
   const text = messages[language].library;
   const recordingText = messages[language].recording;
   const heading = useRef<HTMLHeadingElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const dialogTitleId = useId();
-  const dialogTextId = useId();
+  const player = useRef<PlayerControls>(null);
   const { ending } = visit;
   const confirmedAt = formatTime(visit.confirmedAtUnixMs, language);
   const length = clockMs(visit.durationMs);
@@ -341,14 +515,26 @@ function OpenVisit({
       )}
 
       {visit.playable ? (
-        <VisitPlayer language={language} visit={visit} onError={onPlaybackError} />
+        <VisitPlayer
+          language={language}
+          visit={visit}
+          controls={player}
+          onError={onSessionError}
+        />
       ) : (
         <p className="message error">{text.notPlayable}</p>
       )}
+      <TranscriptPanel
+        language={language}
+        visit={visit}
+        canCheckOverlap={canCheckOverlap}
+        onPlayFrom={(positionMs) => player.current?.playFrom(positionMs)}
+        onSessionError={onSessionError}
+      />
 
       <div className="actions">
-        <button type="button" onClick={onLock}>
-          {text.lock}
+        <button type="button" onClick={onClose}>
+          {text.close}
         </button>
         <button
           type="button"
@@ -359,32 +545,13 @@ function OpenVisit({
         </button>
       </div>
 
-      <dialog
+      <DeleteDialog
         ref={dialog}
-        className="card"
-        aria-labelledby={dialogTitleId}
-        aria-describedby={dialogTextId}
-      >
-        <div>
-          <h2 id={dialogTitleId}>{text.deleteTitle}</h2>
-          <p id={dialogTextId}>{text.deleteWarning(confirmedAt, length)}</p>
-          <div className="actions">
-            <button type="button" autoFocus onClick={() => dialog.current?.close()}>
-              {text.keep}
-            </button>
-            <button
-              type="button"
-              className="danger"
-              onClick={() => {
-                dialog.current?.close();
-                onDelete();
-              }}
-            >
-              {text.confirmDelete}
-            </button>
-          </div>
-        </div>
-      </dialog>
+        language={language}
+        title={text.deleteTitle}
+        warning={text.deleteWarning(confirmedAt, length)}
+        onDelete={onDelete}
+      />
     </div>
   );
 }

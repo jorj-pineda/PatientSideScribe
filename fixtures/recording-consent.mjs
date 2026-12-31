@@ -16,8 +16,7 @@ const cases = [
     recording: "Recording",
     lid: "So does closing the lid or choosing Sleep.",
     maySleep: "The app could not keep the computer awake.",
-    passphrase: "New passphrase",
-    repeat: "Repeat the passphrase",
+    panels: ["Record a visit", "Your recordings", "Transcription model", "Overlapping voices model (optional)"],
   },
   {
     language: "Español",
@@ -32,10 +31,9 @@ const cases = [
     start: "Iniciar grabación",
     starting: "Iniciando…",
     recording: "Grabando",
-    lid: "También termina si cierra la tapa",
+    lid: "Si cierra la tapa o elige “Reposo” o “Suspender”, también termina.",
     maySleep: "La aplicación no pudo mantener activa la computadora.",
-    passphrase: "Nueva contraseña",
-    repeat: "Repita la contraseña",
+    panels: ["Grabar una consulta", "Sus grabaciones", "Modelo de transcripción", "Modelo para detectar voces simultáneas (opcional)"],
   },
 ];
 
@@ -52,8 +50,11 @@ export async function checkRecordingConsent(page) {
         if (command === "recording_status") {
           return { phase, elapsedMs: 0, level: 0, quiet: false, possibleGaps: 0, maySleep: window.maySleep };
         }
+        if (command === "library_status") {
+          return { keyState: "ready", unlocked: false, transcription: null };
+        }
         if (command === "list_visits") return { visits: [], skipped: 0 };
-        if (command === "has_sample_copy") return false;
+        if (command === "has_model") return false;
         if (command === "begin_recording_consent") {
           window.calls.push(command);
           return { attemptId: String(++attempt), promptVersion: "recording-2" };
@@ -72,19 +73,21 @@ export async function checkRecordingConsent(page) {
     const dialog = page.getByRole("dialog", { name: labels.title });
     const consent = dialog.getByRole("checkbox", { name: labels.acknowledge });
     const start = dialog.getByRole("button", { name: labels.start });
-    const passphrase = "synthetic visit only";
     const expected = [];
+
+    // Everything on the page belongs to the patient. There is no sample visit.
+    await page.getByRole("heading", { level: 1, name: "Patient Side Scribe" }).waitFor();
+    assert.deepEqual(await page.locator("main h2:visible").allInnerTexts(), labels.panels);
 
     async function openAndConfirm() {
       await open.click();
       await dialog.getByText(labels.ask).waitFor();
       expected.push("begin_recording_consent");
       assert.equal(await consent.isChecked(), false);
-      await dialog.getByLabel(labels.passphrase).fill(passphrase);
-      const repeat = dialog.getByLabel(labels.repeat);
-      await repeat.fill(passphrase);
+      // The patient types nothing secret at the appointment.
+      assert.equal(await dialog.locator("input:not([type=checkbox])").count(), 0);
       assert.equal(await start.isDisabled(), true);
-      await repeat.press("Enter");
+      await consent.press("Enter");
       assert.deepEqual(await page.evaluate(() => window.calls), expected);
 
       await consent.check();
@@ -116,7 +119,6 @@ export async function checkRecordingConsent(page) {
     await page.getByRole("heading", { name: labels.starting }).waitFor();
     expected.push(["start_recording", {
       confirmation: { attemptId: "3", promptVersion: "recording-2", acknowledged: true },
-      passphrase,
     }]);
     assert.deepEqual(await page.evaluate(() => window.calls), expected);
 

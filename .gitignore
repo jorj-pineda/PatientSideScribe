@@ -23,6 +23,7 @@ transcripts/
 # Local models
 *.gguf
 ggml-*.bin
+*.onnx
 
 # Secrets
 .env*

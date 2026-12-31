@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { type Language, messages } from "./i18n";
 import {
   pauseVisit,
@@ -13,6 +13,8 @@ import { clockMs } from "./visit";
 const jumpMs = 10_000;
 /** Long enough that dragging the slider seeks once, not at every step. */
 const seekDelayMs = 150;
+
+export type PlayerControls = { playFrom: (positionMs: number) => void };
 
 type PendingSeek = {
   positionMs: number;
@@ -30,10 +32,12 @@ function parseTimeMs(value: string) {
 export function VisitPlayer({
   language,
   visit,
+  controls,
   onError,
 }: {
   language: Language;
   visit: VisitDetails;
+  controls?: Ref<PlayerControls>;
   onError: (error: unknown) => void;
 }) {
   const text = messages[language].library;
@@ -116,6 +120,10 @@ export function VisitPlayer({
     if (playNow) void startSeek(seek);
     else seek.timer = window.setTimeout(() => void startSeek(seek), seekDelayMs);
   }
+
+  useImperativeHandle(controls, () => ({
+    playFrom: (positionMs) => moveTo(positionMs, true),
+  }));
 
   function toggle() {
     if (playing) {

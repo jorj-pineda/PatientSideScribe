@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,7 +39,48 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Verify that recording keeps the computer awake
-        run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe recording::tests::the_computer_stays_awake_only_while_recording -- --exact --ignored --nocapture
+        run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe recording::tests::the_system_lists_the_request_only_while_recording -- --exact --ignored --nocapture
+      - name: Verify that macOS drops the request to stay awake
+        if: runner.os == 'macOS'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe stay_awake::tests::macos_stays_awake_until_the_request_is_dropped -- --exact --ignored --nocapture
       - name: Verify recording recovery on a full NTFS volume
         if: runner.os == 'Windows'
         run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe recording::tests::a_full_ntfs_volume_preserves_the_first_segment -- --exact --ignored --nocapture
+
+  installers:
+    if: github.event_name != 'pull_request' || startsWith(github.event.pull_request.title, '[installers]')
+    name: installer (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            bundle: dmg
+          - name: Windows
+            os: windows-latest
+            bundle: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: npm ci
+      - run: npm run tauri build -- --bundles ${{ matrix.bundle }}
+      - name: Install and open the macOS app
+        if: runner.os == 'macOS'
+        run: bash .github/scripts/check-installer.sh src-tauri/target/release/bundle/dmg/*.dmg
+      - name: Install, open, and uninstall the Windows app
+        if: runner.os == 'Windows'
+        run: ./.github/scripts/check-installer.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
+      - uses: actions/upload-artifact@v7
+        with:
+          path: src-tauri/target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.bundle == 'dmg' && 'dmg' || 'exe' }}
+          archive: false
+          if-no-files-found: error
