@@ -145,6 +145,8 @@ To restore, quit the app and copy the whole folder back. Do not mix files from t
 1. Select **Record a visit…**. You do not need your passphrase. If a library
    file is missing or does not belong with the others, the app does not record, because
    you might never be able to open the recording.
+   Check the microphone name before you start. To change it, choose another
+   sound input in system settings. The app reads the name without opening a stream.
 2. Ask everyone out loud, including your clinician. Check the box and select
    **Start recording**. To refuse, select **Do not record** or press Escape.
 3. The first time, macOS asks whether the app may use the microphone.

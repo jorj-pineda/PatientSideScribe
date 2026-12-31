@@ -82,6 +82,7 @@ export async function checkModelSetup(page) {
           if (window.hasModel instanceof Error) throw window.hasModel.message;
           return window.hasModel;
         }
+        if (command === "microphone_name") return "Synthetic Microphone";
         if (command === "begin_recording_consent") {
           return { attemptId: "1", promptVersion: "recording-1" };
         }

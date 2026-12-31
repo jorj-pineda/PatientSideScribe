@@ -26,6 +26,8 @@ type RecordingMessages = {
   openAnother: string;
   title: string;
   notice: string;
+  microphone: (name: string) => string;
+  microphoneMissing: string;
   askHeading: string;
   ask: string;
   suggestion: string;
@@ -246,6 +248,9 @@ export const messages: Record<Language, Messages> = {
       title: "Before you record",
       notice:
         "The microphone is off. It turns on after you select “Start recording” and stays on until you stop.",
+      microphone: (name) => `The recording will use this microphone: ${name}`,
+      microphoneMissing:
+        "The app could not find a microphone. Connect one and select it as the sound input.",
       askHeading: "Ask everyone",
       ask: "Ask each person out loud, including your clinician. Include anyone on the phone or on video.",
       suggestion: "You could say:",
@@ -623,6 +628,9 @@ export const messages: Record<Language, Messages> = {
       title: "Antes de grabar",
       notice:
         "El micrófono está apagado. Se enciende cuando usted elige «Iniciar grabación» y sigue encendido hasta que la detenga.",
+      microphone: (name) => `La grabación usará este micrófono: ${name}`,
+      microphoneMissing:
+        "La aplicación no encontró ningún micrófono. Conecte uno y elíjalo como entrada de sonido.",
       askHeading: "Pregunte a todos",
       ask: "Pregunte en voz alta a cada persona, incluido su profesional de salud. Incluya a quienes participen por teléfono o por video.",
       suggestion: "Puede decir:",
