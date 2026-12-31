@@ -1,6 +1,5 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { formatTime, type Language, messages } from "./i18n";
-import { PassphraseField, takeSecrets } from "./PassphraseField";
 import {
   type ActiveStatus,
   beginConsent,
@@ -17,25 +16,21 @@ import {
 } from "./recording";
 import { clockMs } from "./visit";
 
-type PassphraseProblem = "mismatch" | "passphraseTooShort";
-
 type Request =
   | { status: "none" }
   | { status: "opening" }
-  | {
-      status: "asking";
-      prompt: ConsentPrompt;
-      busy: boolean;
-      problem: PassphraseProblem | null;
-    }
+  | { status: "asking"; prompt: ConsentPrompt; busy: boolean }
   | { status: "declined" }
   | { status: "failed"; error: StartError };
 
 export function RecordingPanel({
+  canRecord,
   language,
   recording,
   onStarted,
 }: {
+  /** Rust checks this again before it asks for consent. */
+  canRecord: boolean;
   language: Language;
   recording: RecordingStatus;
   onStarted: () => void;
@@ -44,6 +39,7 @@ export function RecordingPanel({
     <ActiveRecording language={language} recording={recording} />
   ) : (
     <NewRecording
+      canRecord={canRecord}
       ended={recording.phase === "idle" ? null : recording}
       language={language}
       onStarted={onStarted}
@@ -122,10 +118,12 @@ function ActiveRecording({
 }
 
 function NewRecording({
+  canRecord,
   ended,
   language,
   onStarted,
 }: {
+  canRecord: boolean;
   ended: EndedStatus | null;
   language: Language;
   onStarted: () => void;
@@ -134,33 +132,29 @@ function NewRecording({
   const [request, setRequest] = useState<Request>({ status: "none" });
   const openButton = useRef<HTMLButtonElement>(null);
   const headingId = useId();
+  const blockedId = useId();
 
   async function open() {
     if (request.status === "opening") return;
     setRequest({ status: "opening" });
     try {
       const prompt = await beginConsent();
-      setRequest({ status: "asking", prompt, busy: false, problem: null });
+      setRequest({ status: "asking", prompt, busy: false });
     } catch (error) {
       setRequest({ status: "failed", error: toStartError(error) });
     }
   }
 
-  async function start(prompt: ConsentPrompt, acknowledged: boolean, passphrase: string) {
-    setRequest({ status: "asking", prompt, busy: true, problem: null });
+  async function start(prompt: ConsentPrompt, acknowledged: boolean) {
+    setRequest({ status: "asking", prompt, busy: true });
     let next: Request = { status: "none" };
     try {
-      await startRecording(prompt, acknowledged, passphrase);
+      await startRecording(prompt, acknowledged);
       onStarted();
     } catch (failure) {
-      const error = toStartError(failure);
-      if (error === "passphraseTooShort") {
-        next = { status: "asking", prompt, busy: false, problem: error };
-      } else {
-        next = { status: "failed", error };
-        // Retrying needs a new prompt, so this one must not stay valid.
-        void cancelConsent(prompt).catch(() => {});
-      }
+      next = { status: "failed", error: toStartError(failure) };
+      // Retrying needs a new prompt, so this one must not stay valid.
+      void cancelConsent(prompt).catch(() => {});
     }
     // If the patient declined while this was running, that answer stands.
     setRequest((current) =>
@@ -185,10 +179,13 @@ function NewRecording({
       <h2 id={headingId}>{text.heading}</h2>
       {ended && request.status === "none" && <Ended ended={ended} language={language} />}
       <p>{text.about}</p>
+      {!canRecord && <p id={blockedId} className="message">{text.blocked}</p>}
       <button
         ref={openButton}
         type="button"
         className="primary record"
+        disabled={!canRecord}
+        aria-describedby={canRecord ? undefined : blockedId}
         onClick={() => void open()}
       >
         {ended ? text.openAnother : text.open}
@@ -205,13 +202,9 @@ function NewRecording({
           key={request.prompt.attemptId}
           busy={request.busy}
           language={language}
-          problem={request.problem}
           onClosed={() => openButton.current?.focus()}
           onDecline={() => void decline(request.prompt, request.busy)}
-          onProblem={(problem) => setRequest({ ...request, problem })}
-          onStart={(acknowledged, passphrase) =>
-            void start(request.prompt, acknowledged, passphrase)
-          }
+          onStart={(acknowledged) => void start(request.prompt, acknowledged)}
         />
       )}
     </section>
@@ -269,22 +262,17 @@ function Saved({ language, saved }: { language: Language; saved: SavedVisit }) {
 function ConsentDialog({
   busy,
   language,
-  problem,
   onClosed,
   onDecline,
-  onProblem,
   onStart,
 }: {
   busy: boolean;
   language: Language;
-  problem: PassphraseProblem | null;
   onClosed: () => void;
   onDecline: () => void;
-  onProblem: (problem: PassphraseProblem) => void;
-  onStart: (acknowledged: boolean, passphrase: string) => void;
+  onStart: (acknowledged: boolean) => void;
 }) {
   const text = messages[language].recording;
-  const copyText = messages[language].copy;
   const [acknowledged, setAcknowledged] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -298,15 +286,6 @@ function ConsentDialog({
     return onClosed;
   }, []);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const [passphrase, repeated] = takeSecrets(form, ["passphrase", "repeated"]);
-    form.querySelector<HTMLInputElement>("input[name=passphrase]")?.focus();
-    if (passphrase === repeated) onStart(acknowledged, passphrase);
-    else onProblem("mismatch");
-  }
-
   return (
     <dialog
       ref={dialog}
@@ -315,29 +294,18 @@ function ConsentDialog({
       aria-describedby={noticeId}
       onCancel={onDecline}
     >
-      <form onSubmit={submit}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onStart(acknowledged);
+        }}
+      >
         <h2 ref={title} id={titleId} tabIndex={-1}>
           {text.title}
         </h2>
         <p id={noticeId} className="notice">
           {text.notice}
         </p>
-
-        <h3>{text.passphraseHeading}</h3>
-        <p>
-          <strong>{text.lossWarning}</strong>
-        </p>
-        <PassphraseField
-          name="passphrase"
-          label={copyText.newPassphrase}
-          hint={copyText.passphraseHint}
-          autoComplete="new-password"
-        />
-        <PassphraseField
-          name="repeated"
-          label={copyText.repeatPassphrase}
-          autoComplete="new-password"
-        />
 
         <h3>{text.askHeading}</h3>
         <p>{text.ask}</p>
@@ -355,9 +323,6 @@ function ConsentDialog({
           />
           <span>{text.acknowledgment}</span>
         </label>
-        <div role="alert">
-          {problem && <p className="message error">{copyText.errors[problem]}</p>}
-        </div>
         <div className="actions">
           <button type="button" onClick={onDecline}>
             {text.decline}

@@ -1,8 +1,10 @@
 # Patient Side Scribe development roadmap
 
 **Current target: version 0.1 for macOS and Windows.** Recording, playback, and
-deletion work with synthetic audio. Next, record with real microphones and
-transcribe one saved visit. The app cannot transcribe yet.
+deletion work with synthetic audio. The app can transcribe a saved visit, save the
+encrypted transcript, and play the recording from a line. One library passphrase opens
+every new recording. Next, record with real microphones, finish the model comparison
+in step 2, and confirm step 3 in CI.
 
 ## Version 0.1
 
@@ -51,8 +53,9 @@ identity checks depend on outside organizations.
 
 ### Step 1. Record a real visit without losing it
 
-- [ ] Build macOS and Windows installers in CI. They can be unsigned at first.
-      Run the hardware checks below with an installed build.
+- [x] Build macOS and Windows installers in CI. They can be unsigned at first.
+      Run the hardware checks below with an installed build. CI installs and
+      opens each one on a hosted runner. The macOS build is for Apple silicon.
 - [ ] Record with a real microphone on macOS and Windows. Check the permission
       prompt, a refusal, app switching, a disconnected device, and Stop from
       the menu bar and the Windows system tray.
@@ -77,26 +80,46 @@ reported with the audio saved so far.
 Use the existing passphrase unlock. Treat the transcript format as provisional
 until step 3 is complete.
 
-- [ ] Write accuracy targets for each language and get Jorge's approval before
-      running a model. Set separate targets for overall words, numbers and doses,
-      negations, medication names, and invented text.
+- [x] Jorge approved the [accuracy targets](models/screen/README.md) for English
+      and Mexican Spanish before the model runs on December 25, 2026.
 - [ ] Compare Whisper Base and Small outside the app on a small synthetic set. If
       Base misses a target, change the default before building around it.
-- [ ] Build whisper.cpp through whisper-rs on macOS and Windows in CI. Set the
+- [x] Build whisper.cpp through whisper-rs on macOS and Windows in CI. Set the
       oldest supported processor and decide whether to support Intel Macs.
-- [ ] Import a local model file. Accept it only if its size and SHA-256 match
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52794485368)
+      for [pull request 55](https://github.com/jorj-pineda/PatientSideScribe/pull/55)
+      on December 30, 2026. The README lists the [processors](README.md#processor-support).
+- [x] Import a local model file. Accept it only if its size and SHA-256 match
       [the pinned catalog](models/whisper.json). Check the file again before each
       use. Test missing, truncated, changed, and wrong files. Replacing the model
       must not affect recordings or transcripts.
-- [ ] Decrypt and resample the audio to 16 kHz in parts, so memory does not
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52823264692)
+      for [pull request 56](https://github.com/jorj-pineda/PatientSideScribe/pull/56)
+      on December 30, 2026.
+- [x] Decrypt and resample the audio to 16 kHz in parts, so memory does not
       grow with the length of the visit. Keep decrypted audio out of files.
-- [ ] Skip missing and damaged audio and mark the gap in the transcript. Do not
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52827775929)
+      for [pull request 58](https://github.com/jorj-pineda/PatientSideScribe/pull/58)
+      on December 30, 2026.
+- [x] Skip missing and damaged audio and mark the gap in the transcript. Do not
       replace it with silence. Keep later timestamps aligned with playback.
-- [ ] Let the patient choose the spoken language or automatic detection,
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52834372618)
+      for [pull request 59](https://github.com/jorj-pineda/PatientSideScribe/pull/59)
+      on December 30, 2026.
+- [x] Let the patient choose the spoken language or automatic detection,
       separately from the interface language. Keep Whisper's translation off.
-- [ ] Save an encrypted transcript with a format version, the model, the language
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52834372618)
+      for [pull request 59](https://github.com/jorj-pineda/PatientSideScribe/pull/59)
+      on December 30, 2026.
+- [x] Save an encrypted transcript with a format version, the model, the language
       setting, and the visit ID. Extend deletion to the transcript and its partial files.
-- [ ] Reopen the transcript and select a line to play it.
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52842509252)
+      for [pull request 60](https://github.com/jorj-pineda/PatientSideScribe/pull/60)
+      on December 30, 2026.
+- [x] Reopen the transcript and select a line to play it.
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52842509252)
+      for [pull request 60](https://github.com/jorj-pineda/PatientSideScribe/pull/60)
+      on December 30, 2026.
 
 **Ready when** a saved synthetic visit in either language can be transcribed
 offline, reopened, played from a line, and deleted on both platforms.
@@ -106,30 +129,34 @@ offline, reopened, played from a line, and deleted on both platforms.
 One library key replaces the passphrase for each recording. The patient types
 nothing secret at the appointment. Fresh consent is still required every time.
 
-- [ ] Create one library identity at first use. Save its private half twice,
+Synthetic tests passed on a MacBook Pro (M1 Pro, macOS 26.7.3) and in
+[macOS and Windows CI](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52851735179)
+at `53aabbc`. The installed-app walkthrough is still outstanding.
+
+- [x] Create one library identity at first use. Save its private half twice,
       once locked with the passphrase and once with a random recovery code of
       at least 128 bits. `age` needs a separate file for each. Keep these files in
       `Patient Side Scribe` beside `visits`, so one folder backs up everything.
-- [ ] Ask the patient to write down the recovery code and enter it once before
+- [x] Ask the patient to write down the recovery code and enter it once before
       the first recording. Explain that losing both secrets is permanent.
-- [ ] Give each new visit its own key, locked to the library's public key.
-- [ ] Reset the passphrase with the recovery code without rewriting visits.
+- [x] Give each new visit its own key, locked to the library's public key.
+- [x] Reset the passphrase with the recovery code without rewriting visits.
       Test a reset interrupted at each write.
-- [ ] Before recording, check that the library files are present and belong
+- [x] Before recording, check that the library files are present and belong
       together. Refuse to record if they do not. Test a partial restore. At
       unlock, check that the public key matches the private key. A deliberately
       swapped public key cannot be detected before unlock, so list that risk in
-      the threat model.
-- [ ] Allow first-time setup when only version 1 and 2 visits exist. If any visit
+      the [threat model](docs/threat-model.md).
+- [x] Allow first-time setup when only version 1 and 2 visits exist. If any visit
       needs a missing library key, or its format is unknown, stop and explain how
       to restore the files. Never create a new library over them.
-- [ ] Keep version 1 and 2 visits readable with their own passphrases. Do not
+- [x] Keep version 1 and 2 visits readable with their own passphrases. Do not
       build a migration.
-- [ ] Let the patient delete a visit that will not unlock, after a separate
+- [x] Let the patient delete a visit that will not unlock, after a separate
       confirmation. Refuse if the visit is being recorded, played, or transcribed,
       including by another copy of the app. Keep the existing checks for links,
       unexpected items, and replaced folders.
-- [ ] Document that a backup needs the library key files as well as the visits,
+- [x] Document that a backup needs the library key files as well as the visits,
       and update the instructions for opening a recording without the app.
 
 **Ready when** a patient can record without typing a passphrase, and can recover
@@ -137,17 +164,27 @@ the library on a restored copy after forgetting it.
 
 ### Step 4. Make transcripts dependable
 
-- [ ] Run one transcription job at a time, with the key for that visit only. Keep
+Synthetic tests passed on a MacBook Pro (M1 Pro, macOS 26.7.3) and in
+[macOS and Windows CI](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52863539928)
+at `81f7cca`. Only the Mac had its wake request verified with the operating system.
+
+Turbo [misses the targets](models/screen/turbo-status.md) in both languages.
+The [two-voice screen](models/screen/mixed.md) measured mixed speech and
+overlap outside the app. An optional, off-by-default check marks where voices
+may overlap. Its accuracy and its use on Windows are untested. Across-room recordings on both computers and the
+8 GB benchmark remain open.
+
+- [x] Run one transcription job at a time, with the key for that visit only. Keep
       the computer awake while it runs. The idle lock must not stop it. Locking
       the library, starting a recording, quitting, or canceling must stop it and
       drop the key. Tell the patient how to retry.
-- [ ] Stop a visit's job and wait for it to end before deleting the visit.
-- [ ] Count scrolling, selecting, and keyboard use in the transcript as activity
+- [x] Stop a visit's job and wait for it to end before deleting the visit.
+- [x] Count scrolling, selecting, and keyboard use in the transcript as activity
       for the idle lock. When the library locks, remove the transcript text from
       the interface.
-- [ ] Show progress and allow cancel and retry. A failed or canceled job must
+- [x] Show progress and allow cancel and retry. A failed or canceled job must
       keep the audio and any earlier transcript.
-- [ ] Show the transcript warning from [AGENTS.md](AGENTS.md) beside every
+- [x] Show the transcript warning from [AGENTS.md](AGENTS.md) beside every
       transcript in the selected language.
 - [ ] Choose one model for 0.1. Test English, Spanish, and mixed speech with
       noise, overlapping voices, numbers, medication names, and negations.
@@ -156,14 +193,14 @@ the library on a restored copy after forgetting it.
       known errors.
 - [ ] Measure time and peak memory for an hour of audio on an 8 GB computer.
       Aim for no longer than the recording itself.
-- [ ] Remove the fictional visit and its encrypted copy from the patient's view.
+- [x] Remove the fictional visit and its encrypted copy from the patient's view.
 
 **Ready when** the chosen model meets the written targets in both languages, and
 canceling or failing at any stage loses no audio.
 
 ### Step 5. Release
 
-- [ ] Write a one-page threat model. Cover stolen files, synced copies, visible
+- [ ] Finish the one-page [threat model](docs/threat-model.md). It covers the library key. Add stolen files, synced copies, visible
       dates and lengths, malware, lost secrets, model files, and native code.
 - [ ] Audit Rust and npm dependencies in CI.
 - [ ] Watch the installed app and all its child processes, including WebView2,
@@ -390,7 +427,7 @@ out of search results after a rebuild.
 
 - Signing for 0.1. It requires paid accounts. Without it, macOS and Windows
   warn patients about the installer. Decide the budget during step 1.
-- Accuracy targets and the default Whisper model. Decide in step 2.
+- The default Whisper model. Turbo remains under evaluation in step 2.
 - The oldest supported macOS and Windows versions and processors, and whether
   to support Intel Macs. Decide in step 2.
 - The order of work after 0.1.

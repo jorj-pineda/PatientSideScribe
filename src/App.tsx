@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { syntheticVisit } from "../fixtures/synthetic-visit";
 import icon from "./assets/icon.svg";
 import {
   type Language,
@@ -9,10 +8,10 @@ import {
   preferredLanguage,
 } from "./i18n";
 import { LibraryPanel } from "./LibraryPanel";
+import { ModelPanel, type ModelSetup } from "./ModelPanel";
 import { isActive, recordingStatus, type RecordingStatus } from "./recording";
 import { RecordingPanel } from "./RecordingPanel";
-import { type SampleCopy, SampleCopyPanel } from "./SampleCopyPanel";
-import { clock } from "./visit";
+import { useLibraryStatus } from "./useLibraryStatus";
 
 const languageKey = "language";
 
@@ -26,11 +25,18 @@ function initialLanguage(): Language {
   return preferredLanguage(navigator.language);
 }
 
+const uncheckedModel: ModelSetup = { file: "checking", task: null, message: null };
+
 export function App() {
   const [language, setLanguage] = useState(initialLanguage);
-  const [copy, setCopy] = useState<SampleCopy>({ status: "checking" });
+  const [model, setModel] = useState(uncheckedModel);
+  const [overlapModel, setOverlapModel] = useState(uncheckedModel);
   const [recording, setRecording] = useState<RecordingStatus>({ phase: "idle" });
   const active = isActive(recording);
+  const library = useLibraryStatus(active);
+  const canRecord =
+    library.status.state === "checking" ||
+    (library.status.state === "known" && library.status.view.keyState === "ready");
 
   function chooseLanguage(next: Language) {
     setLanguage(next);
@@ -68,26 +74,41 @@ export function App() {
     };
   }, [active]);
 
+  // `RecordingPanel` has the main heading while it records.
+  const Name = active ? "span" : "h1";
+
   return (
     <>
       <header className="app-header">
         <div className="brand">
           <img src={icon} alt="" />
-          <span translate="no">Patient Side Scribe</span>
+          <Name translate="no">Patient Side Scribe</Name>
         </div>
         <LanguagePicker language={language} onChange={chooseLanguage} />
       </header>
       <main>
         <RecordingPanel
+          canRecord={canRecord}
           language={language}
           recording={recording}
           onStarted={() => setRecording({ phase: "starting" })}
         />
-        {/* A dialog in either could cover the stop button. */}
+        {/* A dialog in any of these could cover the stop button. */}
         {!active && (
           <>
-            <LibraryPanel language={language} />
-            <VisitView copy={copy} language={language} onCopyChange={setCopy} />
+            <LibraryPanel
+              language={language}
+              status={library.status}
+              canCheckOverlap={overlapModel.file === "present"}
+              onChanged={library.refresh}
+            />
+            <ModelPanel language={language} kind="speech" setup={model} onChange={setModel} />
+            <ModelPanel
+              language={language}
+              kind="overlap"
+              setup={overlapModel}
+              onChange={setOverlapModel}
+            />
           </>
         )}
       </main>
@@ -118,78 +139,5 @@ function LanguagePicker({
         </label>
       ))}
     </fieldset>
-  );
-}
-
-function VisitView({
-  copy,
-  language,
-  onCopyChange,
-}: {
-  copy: SampleCopy;
-  language: Language;
-  onCopyChange: (copy: SampleCopy) => void;
-}) {
-  const text = messages[language];
-  const visit = copy.status === "open" ? copy.visit : syntheticVisit;
-
-  return (
-    <>
-      <h1>{visit.title[language]}</h1>
-      <p className="notice">
-        <strong>{text.sampleTitle}</strong>
-        {text.sampleNotice}{" "}
-        {copy.status === "open" ? text.showingCopy : text.showingBundled}
-      </p>
-
-      <SampleCopyPanel copy={copy} language={language} onChange={onCopyChange} />
-
-      <dl className="card details">
-        <div>
-          <dt>{text.date}</dt>
-          <dd>
-            <time dateTime={visit.date}>{formatDate(visit.date, language)}</time>
-          </dd>
-        </div>
-        <div>
-          <dt>{text.clinician}</dt>
-          <dd>{visit.clinicianName[language]}</dd>
-        </div>
-        <div>
-          <dt>{text.length}</dt>
-          <dd>
-            <Timestamp seconds={visit.durationSeconds} />
-          </dd>
-        </div>
-      </dl>
-
-      <section aria-labelledby="transcript-heading">
-        <h2 id="transcript-heading">{text.transcript}</h2>
-        <p className="secondary">{text.transcriptNote}</p>
-        <ol className="card transcript">
-          {visit.segments.map((segment) => (
-            <li key={segment.startSeconds}>
-              <Timestamp seconds={segment.startSeconds} />
-              <div>
-                <p className={`speaker ${segment.speaker}`}>
-                  {text.speakers[segment.speaker]}
-                </p>
-                <p>{segment.text[language]}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </section>
-    </>
-  );
-}
-
-function Timestamp({ seconds }: { seconds: number }) {
-  return <time dateTime={`PT${seconds}S`}>{clock(seconds)}</time>;
-}
-
-function formatDate(date: string, language: Language) {
-  return new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" }).format(
-    new Date(date),
   );
 }

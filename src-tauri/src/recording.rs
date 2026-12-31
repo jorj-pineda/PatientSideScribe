@@ -18,14 +18,14 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use age::secrecy::SecretString;
+use age::pq;
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     consent::{AttemptId, Confirmation, ConsentError, ConsentGate, ConsentPrompt, ConsentReceipt},
     keep_awake::KeepAwake,
-    private_files::is_long_enough,
+    library_key,
     visit_folder::{Summary, VisitFolder, SEGMENT_SECONDS},
 };
 
@@ -62,7 +62,9 @@ pub enum Interruption {
 #[serde(rename_all = "camelCase")]
 pub enum StartError {
     AlreadyRecording,
-    PassphraseTooShort,
+    /// The key files that would let the patient open the recording are not all
+    /// there, or do not belong together.
+    LibraryNotReady,
     #[serde(untagged)]
     Consent(ConsentError),
 }
@@ -359,22 +361,19 @@ impl Recorder {
         self.gate.cancel(attempt_id);
     }
 
-    /// Uses up the prompt and returns at once. A passphrase that is too short
+    /// Uses up the prompt and returns at once. A library that is not ready
     /// leaves the prompt valid. `lock_library` runs before the microphone can
     /// open, and after it runs `is_active` reports this recording.
     pub fn start(
         &self,
         home: PathBuf,
         confirmation: &Confirmation,
-        passphrase: SecretString,
         lock_library: impl FnOnce(),
     ) -> Result<(), StartError> {
         // Held to the end, so a second start sees this one.
         let mut session = self.shared.session();
         session.ensure_available()?;
-        if !is_long_enough(&passphrase) {
-            return Err(StartError::PassphraseTooShort);
-        }
+        let library = library_key::recording_key(&home).map_err(|_| StartError::LibraryNotReady)?;
         let consent = self.gate.confirm(confirmation)?;
         lock_library();
 
@@ -390,7 +389,7 @@ impl Recorder {
         let spawned = thread::Builder::new()
             .name("recording".into())
             .spawn(move || {
-                let work = || record(&shared, &signals, &*microphone, &consent, home, passphrase);
+                let work = || record(&shared, &signals, &*microphone, &consent, home, &library);
                 let status = catch_unwind(AssertUnwindSafe(work)).unwrap_or(Status::Interrupted {
                     reason: Interruption::Unexpected,
                     saved: None,
@@ -482,13 +481,13 @@ fn record(
     microphone: &dyn Microphone,
     consent: &ConsentReceipt,
     home: PathBuf,
-    passphrase: SecretString,
+    library: &pq::Recipient,
 ) -> Status {
     let failed = |reason| Status::Interrupted {
         reason,
         saved: None,
     };
-    let Ok(mut visit) = VisitFolder::create(&home, passphrase, consent) else {
+    let Ok(mut visit) = VisitFolder::create(&home, library, consent) else {
         return failed(Interruption::Storage);
     };
 
@@ -669,25 +668,22 @@ pub(crate) mod tests {
         time::UNIX_EPOCH,
     };
 
-    use age::{pq, scrypt};
     use cpal::ErrorKind;
     use serde_json::{json, Value};
     use tempfile::{tempdir, tempdir_in, TempDir};
 
     use super::*;
     use crate::faults::{Effect, Fault, Stage};
+    use crate::library_key::synthetic::{CODE, LIBRARY, PASSPHRASE};
     use crate::microphone;
-    use crate::private_files::WORK_FACTOR;
-    use crate::saved_visits::{self, LibraryError, UnlockedVisit, VisitId};
+    use crate::saved_visits::{self, synthetic::unlock, LibraryError};
 
-    const PASSPHRASE: &str = "pretend hiccup diary";
     pub(crate) const RATE: u32 = 8000;
 
     pub(crate) fn record_visit(home: PathBuf, audio: &[i16]) {
+        LIBRARY.install(&home);
         let rig = Rig::new();
-        rig.recorder
-            .start(home, &rig.answer(true), PASSPHRASE.into(), || ())
-            .unwrap();
+        rig.recorder.start(home, &rig.answer(true), || ()).unwrap();
         rig.wait_for(|status| matches!(status, Status::Recording(_)));
         for (index, buffer) in audio.chunks(RATE as usize / 2).enumerate() {
             rig.hear(index as u64 * 500, buffer);
@@ -698,7 +694,7 @@ pub(crate) mod tests {
         let Status::Finished { saved } = rig.wait_until_ended() else {
             panic!("{:?}", rig.recorder.status());
         };
-        assert_eq!(open_visit(&saved.folder).visit["version"], 2);
+        assert_eq!(open_visit(&saved.folder).visit["version"], 3);
     }
 
     /// Stands in for a microphone. The test decides when audio arrives.
@@ -762,7 +758,7 @@ pub(crate) mod tests {
         fn with(state: FakeState) -> Self {
             let microphone = FakeMicrophone(Arc::new(state));
             Self {
-                home: tempdir().unwrap(),
+                home: with_library(tempdir().unwrap()),
                 recorder: Recorder::new(microphone.clone()),
                 microphone,
             }
@@ -785,8 +781,7 @@ pub(crate) mod tests {
 
         fn start(&self, confirmation: &Confirmation) -> Result<(), StartError> {
             let home = self.home.path().to_path_buf();
-            self.recorder
-                .start(home, confirmation, PASSPHRASE.into(), || ())
+            self.recorder.start(home, confirmation, || ())
         }
 
         fn wait_for(&self, expected: impl Fn(&Status) -> bool) -> Status {
@@ -848,6 +843,11 @@ pub(crate) mod tests {
         }
     }
 
+    fn with_library(home: TempDir) -> TempDir {
+        LIBRARY.install(home.path());
+        home
+    }
+
     /// Goes through JSON, as the interface does.
     fn answer(prompt: &ConsentPrompt, acknowledged: bool) -> Confirmation {
         let mut request = serde_json::to_value(prompt).unwrap();
@@ -860,7 +860,7 @@ pub(crate) mod tests {
         (0..samples).map(|n| (n % 2000) as i16 - 1000).collect()
     }
 
-    /// Reads a visit with only the passphrase and the files, as a patient would.
+    /// Reads a visit with only the library key and the files.
     struct OpenedVisit {
         visit: Value,
         end: Option<Value>,
@@ -868,10 +868,8 @@ pub(crate) mod tests {
     }
 
     fn open_key(folder: &Path) -> pq::Identity {
-        let mut passphrase = scrypt::Identity::new(PASSPHRASE.into());
-        passphrase.set_max_work_factor(WORK_FACTOR);
         let key = fs::read(folder.join("key.age")).unwrap();
-        let key = String::from_utf8(age::decrypt(&passphrase, &key).unwrap()).unwrap();
+        let key = String::from_utf8(age::decrypt(&LIBRARY.identity, &key).unwrap()).unwrap();
         key.lines()
             .find(|line| !line.starts_with('#'))
             .unwrap()
@@ -918,7 +916,7 @@ pub(crate) mod tests {
         let deep = root.path().join("Visitas de prueba 日本語/".repeat(13));
         fs::create_dir_all(&deep).unwrap();
         let mut rig = Rig::new();
-        rig.home = tempdir_in(deep).unwrap();
+        rig.home = with_library(tempdir_in(deep).unwrap());
         assert_eq!(rig.recorder.status(), Status::Idle);
         let confirmation = rig.answer(true);
         let before = unix_ms();
@@ -957,7 +955,7 @@ pub(crate) mod tests {
             opened.visit,
             json!({
                 "format": "patient-side-scribe-visit",
-                "version": 2,
+                "version": 3,
                 "profileId": "0f6d1b52-93c7-4d0e-8a41-5e7c2f9b6d38",
                 "visitId": id,
                 "consent": {
@@ -998,6 +996,7 @@ pub(crate) mod tests {
             let id = folder.file_name().unwrap().to_str().unwrap();
             for secret in [
                 PASSPHRASE,
+                CODE,
                 "AGE-SECRET-KEY",
                 "RIFF",
                 "WAVE",
@@ -1089,36 +1088,74 @@ pub(crate) mod tests {
     #[test]
     fn locks_the_library_before_the_microphone_can_open() {
         let rig = Rig::new();
-        let start = |confirmation: &Confirmation, passphrase: &str| {
+        let start = |confirmation: &Confirmation| {
             let mut opened_before = None;
             let home = rig.home.path().to_path_buf();
-            let _ = rig
-                .recorder
-                .start(home, confirmation, passphrase.into(), || {
-                    opened_before = Some(rig.times_opened());
-                });
+            let _ = rig.recorder.start(home, confirmation, || {
+                opened_before = Some(rig.times_opened());
+            });
             opened_before
         };
-        assert_eq!(start(&rig.answer(false), PASSPHRASE), None);
-        assert_eq!(start(&rig.answer(true), "eleven char"), None);
+        assert_eq!(start(&rig.answer(false)), None);
         assert!(!rig.recorder.is_active());
-        assert_eq!(start(&rig.answer(true), PASSPHRASE), Some(0));
+        assert_eq!(start(&rig.answer(true)), Some(0));
         assert!(rig.recorder.is_active());
     }
 
     #[test]
-    fn a_short_passphrase_leaves_the_prompt_valid() {
+    fn never_opens_the_microphone_without_the_whole_library() {
         let rig = Rig::new();
+        let folder = rig.home.path().join("Patient Side Scribe");
+        let keys: Vec<_> = file_names(&folder)
+            .into_iter()
+            .filter(|name| name.starts_with("library-"))
+            .collect();
+        assert_eq!(keys.len(), 3);
         let confirmation = rig.answer(true);
-        let home = rig.home.path().to_path_buf();
-        assert_eq!(
-            rig.recorder
-                .start(home, &confirmation, "eleven char".into(), || ()),
-            Err(StartError::PassphraseTooShort)
-        );
+        for name in keys {
+            let (file, aside) = (folder.join(name), rig.home.path().join("aside"));
+            fs::rename(&file, &aside).unwrap();
+            let home = rig.home.path().to_path_buf();
+            let started = rig
+                .recorder
+                .start(home, &confirmation, || panic!("the library was locked"));
+            assert_eq!(started, Err(StartError::LibraryNotReady));
+            fs::rename(&aside, &file).unwrap();
+        }
+        assert_eq!(rig.recorder.status(), Status::Idle);
         assert_eq!(rig.times_opened(), 0);
+        assert!(rig.visits().is_empty());
+
+        // The prompt was not used up, and it still works only once.
         rig.start(&confirmation).unwrap();
         rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        rig.hear(0, &speech(100));
+        rig.recorder.stop();
+        rig.wait_until_ended();
+        assert_eq!(
+            rig.start(&confirmation),
+            Err(StartError::Consent(ConsentError::NotPending))
+        );
+    }
+
+    #[test]
+    fn every_visit_has_its_own_key() {
+        let rig = Rig::new();
+        for _ in 0..2 {
+            rig.start(&rig.answer(true)).unwrap();
+            rig.wait_for(|status| matches!(status, Status::Recording(_)));
+            rig.hear(0, &speech(100));
+            rig.recorder.stop();
+            rig.wait_until_ended();
+        }
+        let visits = rig.visits();
+        let [first, second] = [&visits[0], &visits[1]].map(|folder| open_key(folder));
+        assert!(first.to_public() != second.to_public());
+        let audio = fs::read(visits[1].join("audio-000001.wav.age")).unwrap();
+        assert!(age::decrypt(&second, &audio).is_ok());
+        assert!(age::decrypt(&first, &audio).is_err());
+        // The library's key opens each visit's key and nothing else.
+        assert!(age::decrypt(&LIBRARY.identity, &audio).is_err());
     }
 
     #[test]
@@ -1524,15 +1561,14 @@ pub(crate) mod tests {
     }
 
     fn assert_library_opens(home: &Path, segments: &[&[i16]], has_end: bool) {
-        let listing = serde_json::to_value(saved_visits::list(home).unwrap()).unwrap();
+        let listing = serde_json::to_value(saved_visits::list(home, &[]).unwrap()).unwrap();
         assert_eq!(listing["skipped"], 0);
         assert_eq!(listing["visits"].as_array().unwrap().len(), 1);
         let listed = &listing["visits"][0];
         assert_eq!(listed["audioFiles"], segments.len());
         assert_eq!(listed["hasEndFile"], has_end);
 
-        let id: VisitId = serde_json::from_value(listed["id"].clone()).unwrap();
-        let visit = UnlockedVisit::unlock(home, &id, PASSPHRASE.into()).unwrap();
+        let visit = unlock(home, listed["id"].as_str().unwrap()).unwrap();
         let details = serde_json::to_value(visit.details()).unwrap();
         let ending = if has_end {
             json!({ "kind": "interrupted", "reason": "storage" })
@@ -1723,7 +1759,7 @@ pub(crate) mod tests {
         use std::io::Write;
 
         let mut rig = Rig::new();
-        rig.home = tempdir_in(mount).unwrap();
+        rig.home = with_library(tempdir_in(mount).unwrap());
         let mut filler = tempfile::tempfile_in(mount).unwrap();
         rig.start(&rig.answer(true)).unwrap();
         rig.wait_for(|status| matches!(status, Status::Recording(_)));
@@ -1772,7 +1808,9 @@ pub(crate) mod tests {
                 continue;
             }
             let bytes = fs::read(&path).unwrap();
-            assert!(bytes.starts_with(b"age-encryption.org/v1\n"), "{path:?}");
+            let is_public = path.extension() == Some("txt".as_ref()) || bytes.is_empty();
+            let is_locked = bytes.starts_with(b"age-encryption.org/v1\n");
+            assert!(is_locked || is_public, "{path:?}");
             assert!(
                 !bytes
                     .windows(12)
@@ -1911,7 +1949,7 @@ pub(crate) mod tests {
             }
         };
         let rig = Rig {
-            home: tempdir_in(dir).unwrap(),
+            home: with_library(tempdir_in(dir).unwrap()),
             ..Rig::with(FakeState {
                 fault_on_recording_thread: fault,
                 ..FakeState::default()
@@ -1929,8 +1967,7 @@ pub(crate) mod tests {
         );
 
         let id = only_entry(&rig.home.path().join("Patient Side Scribe/visits"));
-        let id = VisitId::try_from(id.file_name().unwrap().to_str().unwrap().to_string()).unwrap();
-        let unlocked = UnlockedVisit::unlock(rig.home.path(), &id, PASSPHRASE.into());
+        let unlocked = unlock(rig.home.path(), id.file_name().unwrap().to_str().unwrap());
         assert_eq!(unlocked.err(), Some(LibraryError::InUse));
         // process::exit skips Rust destructors, leaving the recording unfinished.
         process::exit(CRASH_EXIT_CODE)
@@ -2112,14 +2149,11 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn refuses_a_linked_visits_folder_before_opening_the_microphone() {
+    fn refuses_a_linked_folder_before_opening_the_microphone() {
         let rig = Rig::new();
         let elsewhere = tempdir().unwrap();
-        std::os::unix::fs::symlink(
-            elsewhere.path(),
-            rig.home.path().join("Patient Side Scribe"),
-        )
-        .unwrap();
+        let folder = rig.home.path().join("Patient Side Scribe");
+        std::os::unix::fs::symlink(elsewhere.path(), folder.join("visits")).unwrap();
         rig.start(&rig.answer(true)).unwrap();
         assert_eq!(
             rig.wait_until_ended(),
@@ -2128,8 +2162,14 @@ pub(crate) mod tests {
                 saved: None
             }
         );
-        assert_eq!(rig.times_opened(), 0);
         assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+
+        let target = elsewhere.path().join("target");
+        fs::rename(&folder, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &folder).unwrap();
+        let refused = Err(StartError::LibraryNotReady);
+        assert_eq!(rig.start(&rig.answer(true)), refused);
+        assert_eq!(rig.times_opened(), 0);
     }
 
     fn unix_ms() -> u64 {
