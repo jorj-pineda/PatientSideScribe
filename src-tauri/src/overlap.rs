@@ -204,7 +204,7 @@ fn overlaps(scores: &[f32], length: usize) -> Option<Vec<Range<usize>>> {
     let mut ranges = Vec::new();
     let mut frames = 0;
     let mut position = FRAME_START;
-    for frame in scores.chunks_exact(CLASSES) {
+    for frame in scores.as_chunks::<CLASSES>().0 {
         let chance = |classes: &[f32]| classes.iter().map(|score| score.exp()).sum::<f32>();
         // Also false for NaN.
         let is_valid = (chance(frame) - 1.0).abs() < 1e-3;
