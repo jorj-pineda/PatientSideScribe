@@ -4,10 +4,12 @@
 //! - `visit.age` holds the profile, visit, and consent record.
 //! - `audio-000001.wav.age` and so on each hold a complete WAV file.
 //! - `end.age` says how the recording ended. It is missing after a crash.
+//! - `transcript.age` holds the latest transcript, if there is one.
 //!
 //! Everything except `key.age` is encrypted to that identity's public half, so
 //! recording needs neither the passphrase nor the secret key in memory. Files
-//! are written once and never changed.
+//! are written once and never changed, except that a new transcript replaces
+//! the one before it.
 //!
 //! Whoever records or opens a visit holds an exclusive lock on its `key.age`.
 //! The operating system drops the lock if the app crashes.
@@ -46,6 +48,7 @@ pub const END_FORMAT: &str = "patient-side-scribe-recording-end";
 pub const KEY_FILE: &str = "key.age";
 pub const VISIT_FILE: &str = "visit.age";
 pub const END_FILE: &str = "end.age";
+pub const TRANSCRIPT_FILE: &str = "transcript.age";
 pub const PARTIAL_SUFFIX: &str = ".partial";
 
 /// Every audio file except the last holds exactly this much. A crash can lose
@@ -126,8 +129,8 @@ impl VisitFolder {
             published_samples: 0,
             lock: None,
         };
-        let saved = folder.publish(KEY_FILE, &locked_key).and_then(|()| {
-            folder.sync_folder()?;
+        let saved = publish(&folder.path, KEY_FILE, &locked_key, Existing::Keep).and_then(|()| {
+            sync_folder(&folder.path)?;
             let key = File::open(folder.path.join(KEY_FILE))?;
             key.try_lock().map_err(|_| PathError::Storage)?;
             folder.lock = Some(key);
@@ -174,7 +177,7 @@ impl VisitFolder {
         self.publish_encrypted(&audio_file(number), &wav)?;
         self.segments = number;
         self.published_samples += samples.len() as u64;
-        self.sync_folder()
+        sync_folder(&self.path)
     }
 
     pub fn finish(&self, summary: Summary) -> Result<(), PathError> {
@@ -203,50 +206,65 @@ impl VisitFolder {
     fn write_json(&self, name: &str, record: &impl Serialize) -> Result<(), PathError> {
         let json = serde_json::to_vec(record).map_err(|_| PathError::Storage)?;
         self.publish_encrypted(name, &json)?;
-        self.sync_folder()
+        sync_folder(&self.path)
     }
 
     fn publish_encrypted(&self, name: &str, plaintext: &[u8]) -> Result<(), PathError> {
         let ciphertext =
             age::encrypt(&self.recipient, plaintext).map_err(|_| PathError::Storage)?;
-        self.publish(name, &ciphertext)
-    }
-
-    /// A file gets its final name only once it is complete and on disk.
-    fn publish(&self, name: &str, ciphertext: &[u8]) -> Result<(), PathError> {
-        #[cfg(windows)]
-        let folder = self.path.canonicalize()?;
-        #[cfg(not(windows))]
-        let folder = &self.path;
-        let partial = folder.join(format!("{name}{PARTIAL_SUFFIX}"));
-        write_new(&partial, ciphertext)?;
-        if let Err(error) = rename(&partial, &folder.join(name)) {
-            let _ = fs::remove_file(&partial);
-            return Err(error.into());
-        }
-        Ok(())
-    }
-
-    fn sync_folder(&self) -> Result<(), PathError> {
-        #[cfg(test)]
-        faults::check(faults::Stage::FolderSync)?;
-        #[cfg(unix)]
-        File::open(&self.path)?.sync_all()?;
-        Ok(())
+        publish(&self.path, name, &ciphertext, Existing::Keep)
     }
 }
 
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
+/// What happens to a file that already has the final name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Existing {
+    Keep,
+    /// Swapped in one step, so there is always one complete file.
+    Replace,
+}
+
+/// A file gets its final name only once it is complete and on disk.
+pub fn publish(
+    folder: &Path,
+    name: &str,
+    ciphertext: &[u8],
+    existing: Existing,
+) -> Result<(), PathError> {
+    #[cfg(windows)]
+    let folder = &folder.canonicalize()?;
+    let partial = folder.join(format!("{name}{PARTIAL_SUFFIX}"));
+    write_new(&partial, ciphertext)?;
+    if let Err(error) = rename(&partial, &folder.join(name), existing) {
+        let _ = fs::remove_file(&partial);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+pub fn sync_folder(_folder: &Path) -> Result<(), PathError> {
+    #[cfg(test)]
+    faults::check(faults::Stage::FolderSync)?;
+    #[cfg(unix)]
+    File::open(_folder)?.sync_all()?;
+    Ok(())
+}
+
+fn rename(from: &Path, to: &Path, existing: Existing) -> io::Result<()> {
     #[cfg(test)]
     faults::check(faults::Stage::Rename)?;
     #[cfg(not(any(windows, target_vendor = "apple")))]
     {
+        let _ = existing;
         fs::rename(from, to)
     }
     #[cfg(target_vendor = "apple")]
     {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
 
+        if existing == Existing::Replace {
+            return fs::rename(from, to);
+        }
         let from = CString::new(from.as_os_str().as_bytes())?;
         let to = CString::new(to.as_os_str().as_bytes())?;
         // SAFETY: Both paths are NUL-terminated and live through the call.
@@ -258,7 +276,9 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
 
         let wide = |path: &Path| {
             path.as_os_str()
@@ -268,8 +288,12 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
         };
         let from = wide(from);
         let to = wide(to);
+        let flags = match existing {
+            Existing::Keep => MOVEFILE_WRITE_THROUGH,
+            Existing::Replace => MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING,
+        };
         // SAFETY: Both NUL-terminated UTF-16 buffers live through the call.
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())

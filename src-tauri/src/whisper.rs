@@ -143,6 +143,7 @@ mod tests {
         models::{ModelError, ModelStore},
         playback::{OutputStream, Source, Speaker},
         saved_visits::{synthetic::*, VisitId},
+        transcript_file::SavedTranscript,
         transcription::{Entry, Job, Status},
         visit_folder::audio_file,
     };
@@ -211,6 +212,18 @@ mod tests {
         };
         let status = |visit: &VisitId| library.transcription(visit).unwrap().unwrap();
 
+        // From the file, after locking and unlocking.
+        let saved = |visit: &VisitId, chosen| {
+            library.lock();
+            library
+                .unlock(home, visit, PASSPHRASE.into(), || false)
+                .unwrap();
+            match library.saved_transcript(visit).unwrap() {
+                SavedTranscript::Ready { language, entries } if language == chosen => entries,
+                other => panic!("{other:?}"),
+            }
+        };
+
         for (name, language) in [
             (ID, SpokenLanguage::Auto),
             (ID, SpokenLanguage::English),
@@ -221,7 +234,7 @@ mod tests {
             start(&visit, language);
             let entries = loop {
                 match status(&visit) {
-                    Status::Done { entries } => break entries,
+                    Status::Done => break saved(&visit, language),
                     Status::Failed { error } => panic!("{error:?}"),
                     _ => thread::sleep(Duration::from_millis(20)),
                 }
@@ -263,6 +276,8 @@ mod tests {
         library
             .unlock(home, &visit, PASSPHRASE.into(), || false)
             .unwrap();
+        // The stopped run left the English transcript from before.
+        saved(&visit, SpokenLanguage::English);
         library.delete(&visit).unwrap();
         while models.begin(|| false).map(drop) == Err(ModelError::Busy) {
             thread::sleep(Duration::from_millis(5));

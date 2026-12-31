@@ -156,7 +156,7 @@ type ModelMessages = {
 
 type TranscriptionMessages = {
   heading: string;
-  temporary: string;
+  about: string;
   spoken: string;
   wrongLanguage: string;
   languages: Record<SpokenLanguage, string>;
@@ -165,12 +165,20 @@ type TranscriptionMessages = {
   cancel: string;
   loading: string;
   transcribing: string;
+  canceling: string;
   progress: string;
   done: string;
   noSpeech: string;
+  opening: string;
+  unreadable: string;
+  /** Shown while a new transcript is being made, and if that fails. */
+  earlier: string;
+  chosenLanguage: (language: string) => string;
   /** The wording in AGENTS.md. It needs outside review before release. */
   warning: string;
   gap: (from: string, until: string) => string;
+  playHint: string;
+  playLine: (time: string) => string;
   errors: Record<TranscriptionError, string>;
 };
 
@@ -338,7 +346,7 @@ export const messages: Record<Language, Messages> = {
       delete: "Delete recording…",
       deleteTitle: "Delete this recording?",
       deleteWarning: (time, length) =>
-        `This deletes the recording from ${time} (${length}). You cannot undo this. Backups and copies made by other software are not deleted.`,
+        `This deletes the recording from ${time} (${length}) and its transcript. You cannot undo this. Backups and copies made by other software are not deleted.`,
       keep: "Keep recording",
       confirmDelete: "Delete recording",
       deleting: "Deleting the recording…",
@@ -368,8 +376,8 @@ export const messages: Record<Language, Messages> = {
     },
     transcription: {
       heading: "Transcript of this recording",
-      temporary:
-        "The app cannot save transcripts yet. When this recording locks, transcription stops and the text is gone. Playing the recording keeps it unlocked.",
+      about:
+        "The app encrypts the transcript and saves it with this recording. If the recording locks before the transcript is ready, transcription stops. Playing the recording keeps it unlocked.",
       spoken: "Language spoken in the visit",
       wrongLanguage: "If you choose the wrong language, the text can come out translated.",
       languages: { auto: "Detect English or Spanish", en: "English", es: "Spanish" },
@@ -378,18 +386,28 @@ export const messages: Record<Language, Messages> = {
       cancel: "Cancel transcription",
       loading: "Checking and loading the model…",
       transcribing: "Transcribing. This can take a while.",
+      canceling: "Canceling…",
       progress: "Progress",
-      done: "Transcript ready.",
+      done: "Transcript saved.",
       noSpeech: "The model found no speech in this recording.",
+      opening: "Opening the saved transcript…",
+      unreadable:
+        "The app cannot read the saved transcript. It may be damaged or from another version of the app. You can still play or delete the recording. If you transcribe again, the new transcript replaces it.",
+      earlier: "This is the saved transcript. A new one replaces it only when it is ready.",
+      chosenLanguage: (language) => `Language chosen for this transcript: ${language}`,
       warning:
         "This transcript was created by a local AI model. It can miss words, get them wrong, or include words nobody said. Play the recording to check anything important, such as medicines, doses, and instructions.",
       gap: (from, until) =>
         `The audio from ${from} to ${until} is missing or damaged, so it has no transcript.`,
+      playHint: "Select a line to play the recording from there.",
+      playLine: (time) => `Play ${time}`,
       errors: {
         locked: "The recording was locked, so transcription stopped.",
         noAudio: "This recording has no audio that the app can read.",
         outOfMemory: "There is not enough free memory. Close other apps, then try again.",
         failed: "Transcription failed. The recording was not changed. Try again.",
+        notSaved:
+          "The app could not confirm that the transcript was saved. The recording was not changed. Check the free disk space and folder permissions, then try again.",
         recording:
           "Recording comes first, so transcription stopped. Try again after you finish recording.",
         busy: "The app is still using the model. Try again in a moment.",
@@ -641,7 +659,7 @@ export const messages: Record<Language, Messages> = {
       delete: "Eliminar la grabación…",
       deleteTitle: "¿Eliminar esta grabación?",
       deleteWarning: (time, length) =>
-        `Se eliminará la grabación del ${time} (${length}). No se puede deshacer. Las copias de seguridad y las copias hechas por otros programas no se eliminan.`,
+        `Se eliminarán la grabación del ${time} (${length}) y su transcripción. No se puede deshacer. Las copias de seguridad y las copias hechas por otros programas no se eliminan.`,
       keep: "Conservar la grabación",
       confirmDelete: "Eliminar la grabación",
       deleting: "Eliminando la grabación…",
@@ -674,8 +692,8 @@ export const messages: Record<Language, Messages> = {
     },
     transcription: {
       heading: "Transcripción de la grabación",
-      temporary:
-        "La aplicación todavía no guarda transcripciones. Cuando la grabación se bloquea, la transcripción se detiene y el texto se borra. Mientras la reproduce, sigue desbloqueada.",
+      about:
+        "La transcripción se guarda cifrada junto con la grabación. Si la grabación se bloquea antes de que esté lista, la transcripción se detiene. Mientras la reproduce, sigue desbloqueada.",
       spoken: "Idioma que se habló en la consulta",
       wrongLanguage: "Si elige el idioma equivocado, el texto puede salir traducido.",
       languages: { auto: "Detectar inglés o español", en: "Inglés", es: "Español" },
@@ -684,19 +702,29 @@ export const messages: Record<Language, Messages> = {
       cancel: "Cancelar transcripción",
       loading: "Comprobando y cargando el modelo…",
       transcribing: "Transcribiendo. Puede tardar.",
+      canceling: "Cancelando…",
       progress: "Avance",
-      done: "La transcripción está lista.",
+      done: "Transcripción guardada.",
       noSpeech: "El modelo no encontró voz en la grabación.",
+      opening: "Abriendo la transcripción guardada…",
+      unreadable:
+        "No se puede leer la transcripción guardada. Puede estar dañada o ser de otra versión de la aplicación. Todavía puede reproducir o eliminar la grabación. Si transcribe de nuevo, la nueva transcripción la reemplaza.",
+      earlier: "Esta es la transcripción guardada. Cuando la nueva esté lista, la reemplaza.",
+      chosenLanguage: (language) => `Idioma elegido para esta transcripción: ${language}`,
       warning:
         "Un modelo de IA local creó esta transcripción. Puede omitir palabras, equivocarse o incluir palabras que nadie dijo. Escuche la grabación para comprobar todo lo importante, como medicinas, dosis e indicaciones.",
       gap: (from, until) =>
         `El audio de ${from} a ${until} falta o está dañado, así que no tiene transcripción.`,
+      playHint: "Elija una línea para reproducir la grabación desde ahí.",
+      playLine: (time) => `Reproducir ${time}`,
       errors: {
         locked: "La grabación se bloqueó, así que se detuvo la transcripción.",
         noAudio: "La grabación no tiene audio que la aplicación pueda leer.",
         outOfMemory:
           "No hay suficiente memoria libre. Cierre otras aplicaciones e inténtelo de nuevo.",
         failed: "La transcripción falló. La grabación no cambió. Inténtelo de nuevo.",
+        notSaved:
+          "No se pudo confirmar que se guardó la transcripción. La grabación no cambió. Revise el espacio libre y los permisos de la carpeta e inténtelo de nuevo.",
         recording:
           "La grabación tiene prioridad, así que se detuvo la transcripción. Cuando termine de grabar, inténtelo de nuevo.",
         busy: "La aplicación todavía está usando el modelo. Inténtelo de nuevo en un momento.",

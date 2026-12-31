@@ -18,18 +18,21 @@ use crate::{
         decrypt_with_passphrase, entry_is, read_limited, PathError, UnlockError, VISITS,
     },
     recording::Interruption,
+    transcript_file::{SavedTranscript, Transcript},
     visit_folder::{
-        audio_file, has_segment_number, EndRecord, VisitRecord, END_FILE, END_FORMAT, END_VERSION,
-        KEY_FILE, PARTIAL_SUFFIX, PROFILE_ID, SEGMENT_SECONDS, VISIT_FILE, VISIT_FORMAT,
-        VISIT_VERSION,
+        audio_file, has_segment_number, publish, sync_folder, EndRecord, Existing, VisitRecord,
+        END_FILE, END_FORMAT, END_VERSION, KEY_FILE, PARTIAL_SUFFIX, PROFILE_ID, SEGMENT_SECONDS,
+        TRANSCRIPT_FILE, VISIT_FILE, VISIT_FORMAT, VISIT_VERSION,
     },
 };
 
 const MAX_RECORD_BYTES: u64 = 16 * 1024;
 const MAX_SAMPLE_RATE: u32 = 768_000;
 const MAX_AUDIO_BYTES: u64 = SEGMENT_SECONDS as u64 * MAX_SAMPLE_RATE as u64 * 2 + 64 * 1024;
+/// Far more than Whisper can write about a day of speech.
+const MAX_TRANSCRIPT_BYTES: u64 = 16 * 1024 * 1024;
 /// The six digits in an audio file name.
-const MAX_SEGMENTS: u32 = 999_999;
+pub const MAX_SEGMENTS: u32 = 999_999;
 
 /// Finder adds this to folders people look at. It describes only that folder.
 const FINDER_FILE: &str = ".DS_Store";
@@ -84,6 +87,12 @@ impl From<UnlockError> for LibraryError {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct VisitId(String);
+
+impl VisitId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 impl TryFrom<String> for VisitId {
     type Error = &'static str;
@@ -198,7 +207,7 @@ impl SavedFiles {
 
 fn is_ours(name: &str) -> bool {
     let complete = name.strip_suffix(PARTIAL_SUFFIX).unwrap_or(name);
-    matches!(complete, KEY_FILE | VISIT_FILE | END_FILE)
+    matches!(complete, KEY_FILE | VISIT_FILE | END_FILE | TRANSCRIPT_FILE)
         || audio_number(complete).is_some()
         || name == FINDER_FILE
 }
@@ -460,6 +469,60 @@ impl UnlockedVisit {
         fits.then_some((sample_rate, samples))
     }
 
+    /// Never fails, so a bad transcript cannot keep anyone from the recording.
+    pub fn transcript(&self) -> SavedTranscript {
+        let id = &self.details.id;
+        let read = || {
+            let folder = find_visit(&self.home, id)?;
+            if !entry_is(&folder.join(TRANSCRIPT_FILE), fs::Metadata::is_file)? {
+                return Ok(SavedTranscript::None);
+            }
+            let json = decrypt(
+                &folder,
+                TRANSCRIPT_FILE,
+                MAX_TRANSCRIPT_BYTES,
+                &self.identity,
+            )?;
+            Transcript::from_json(&json, id)
+                .map(SavedTranscript::from)
+                .ok_or(LibraryError::Unreadable)
+        };
+        read().unwrap_or(SavedTranscript::Unreadable)
+    }
+
+    /// Replaces the transcript in one step, once the new one is encrypted and
+    /// on disk. Until then the old one stays as it was.
+    pub fn save_transcript(&self, transcript: &Transcript) -> Result<(), LibraryError> {
+        let json = transcript
+            .to_json(&self.details.id)
+            .ok_or(LibraryError::Storage)?;
+        let ciphertext =
+            age::encrypt(&self.identity.to_public(), &json).map_err(|_| LibraryError::Storage)?;
+        if ciphertext.len() as u64 > MAX_TRANSCRIPT_BYTES {
+            return Err(LibraryError::Storage);
+        }
+        let folder = self.unchanged_folder()?;
+        entry_is(&folder.join(TRANSCRIPT_FILE), fs::Metadata::is_file)?;
+        // Left by a crash. Nobody else writes here while the key file is locked.
+        let partial = folder.join(format!("{TRANSCRIPT_FILE}{PARTIAL_SUFFIX}"));
+        if entry_is(&partial, fs::Metadata::is_file)? {
+            fs::remove_file(&partial)?;
+        }
+        publish(&folder, TRANSCRIPT_FILE, &ciphertext, Existing::Replace)?;
+        Ok(sync_folder(&folder)?)
+    }
+
+    /// A folder may have been moved or restored since it was unlocked.
+    fn unchanged_folder(&self) -> Result<PathBuf, LibraryError> {
+        let folder = find_visit(&self.home, &self.details.id)?;
+        let locked = same_file::Handle::from_file(self.key_file.try_clone()?)?;
+        let current = same_file::Handle::from_file(open(&folder, KEY_FILE)?)?;
+        if locked != current {
+            return Err(LibraryError::UnsafeLocation);
+        }
+        Ok(folder)
+    }
+
     /// Deletes the files the app wrote and then the empty folder. Deletes
     /// nothing if the folder holds anything else.
     pub fn delete(self) -> Result<(), LibraryError> {
@@ -468,12 +531,7 @@ impl UnlockedVisit {
         if files.has_others {
             return Err(LibraryError::UnexpectedItems);
         }
-        // A folder may have been moved or restored since it was unlocked.
-        let locked = same_file::Handle::from_file(self.key_file.try_clone()?)?;
-        let current = same_file::Handle::from_file(open(&folder, KEY_FILE)?)?;
-        if locked != current {
-            return Err(LibraryError::UnsafeLocation);
-        }
+        self.unchanged_folder()?;
         // The key goes last, so that a deletion that fails can be tried again.
         files.ours.sort_by_key(|name| match name.as_str() {
             KEY_FILE => 2,
@@ -637,6 +695,19 @@ pub mod synthetic {
         writer
     }
 
+    /// Every file in a visit's folder with its bytes. Leaves out the key, which
+    /// Windows does not let anyone read while the visit is unlocked.
+    pub fn files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let entries = fs::read_dir(folder).unwrap();
+        let mut files: Vec<_> = entries
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| !path.ends_with(KEY_FILE))
+            .map(|path| (path.clone(), fs::read(path).unwrap()))
+            .collect();
+        files.sort();
+        files
+    }
+
     pub fn damage(path: &Path) {
         let mut bytes = fs::read(path).unwrap();
         *bytes.last_mut().unwrap() ^= 1;
@@ -654,6 +725,8 @@ mod tests {
     use super::{synthetic::*, *};
     use crate::{
         consent::confirmed_receipt,
+        faults::{Effect, Fault, Stage},
+        transcript_file::tests::{synthetic_transcript, transcript_json},
         visit_folder::{Summary, VisitFolder},
     };
 
@@ -1081,6 +1154,143 @@ mod tests {
     }
 
     #[test]
+    fn replaces_a_transcript_and_a_leftover_partial_file() {
+        let (home, writer) = saved_home();
+        let visit = unlock(home.path(), ID).unwrap();
+        assert_eq!(visit.transcript(), SavedTranscript::None);
+        let partial = writer.folder.join("transcript.age.partial");
+        fs::write(&partial, "cut").unwrap();
+        let mut transcript = synthetic_transcript();
+        visit.save_transcript(&transcript).unwrap();
+        assert_eq!(visit.transcript(), transcript.clone().into());
+        transcript.entries.pop();
+        visit.save_transcript(&transcript).unwrap();
+        assert!(!partial.exists());
+        drop(visit);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = fs::metadata(writer.folder.join(TRANSCRIPT_FILE)).unwrap();
+            assert_eq!(file.permissions().mode() & 0o777, 0o600);
+        }
+        let visit = unlock(home.path(), ID).unwrap();
+        assert_eq!(visit.transcript(), transcript.into());
+        visit.delete().unwrap();
+        assert!(!writer.folder.exists());
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_earlier_transcript_and_the_audio() {
+        let (home, writer) = saved_home();
+        let visit = unlock(home.path(), ID).unwrap();
+        let mut transcript = synthetic_transcript();
+        visit.save_transcript(&transcript).unwrap();
+        let before = files(&writer.folder);
+        transcript.entries.clear();
+        for stage in [Stage::PartialWrite, Stage::FileSync, Stage::Rename] {
+            let fault = Fault::new(0, stage, Effect::FailOnce(io::ErrorKind::Other));
+            fault.install();
+            let saved = visit.save_transcript(&transcript);
+            assert_eq!(saved, Err(LibraryError::Storage), "{stage:?}");
+            assert_eq!(fault.hits(), 1);
+            assert!(files(&writer.folder) == before, "{stage:?}");
+        }
+        visit.save_transcript(&transcript).unwrap();
+    }
+
+    #[test]
+    fn a_folder_sync_error_after_replacement_leaves_the_new_transcript_readable() {
+        let (home, writer) = saved_home();
+        let visit = unlock(home.path(), ID).unwrap();
+        let mut transcript = synthetic_transcript();
+        visit.save_transcript(&transcript).unwrap();
+        transcript.entries.pop();
+        let fault = Fault::new(0, Stage::FolderSync, Effect::FailOnce(io::ErrorKind::Other));
+        fault.install();
+        assert_eq!(
+            visit.save_transcript(&transcript),
+            Err(LibraryError::Storage)
+        );
+        assert_eq!(fault.hits(), 1);
+        drop(visit);
+        let reopened = unlock(home.path(), ID).unwrap();
+        assert_eq!(reopened.transcript(), transcript.into());
+        assert!(!writer.folder.join("transcript.age.partial").exists());
+    }
+
+    #[test]
+    fn refuses_to_save_into_a_replaced_folder_or_over_a_link() {
+        let (home, writer) = saved_home();
+        let key = writer.folder.join(KEY_FILE);
+        let original = fs::read(&key).unwrap();
+        let before = files(&writer.folder);
+        let visit = unlock(home.path(), ID).unwrap();
+        fs::rename(&key, home.path().join("moved.age")).unwrap();
+        fs::write(&key, original).unwrap();
+        let refused = Err(LibraryError::UnsafeLocation);
+        assert_eq!(visit.save_transcript(&synthetic_transcript()), refused);
+        assert!(files(&writer.folder) == before);
+
+        #[cfg(unix)]
+        for name in ["transcript.age", "transcript.age.partial"] {
+            let (home, writer) = saved_home();
+            let visit = unlock(home.path(), ID).unwrap();
+            let target = home.path().join("elsewhere");
+            fs::write(&target, "mine").unwrap();
+            std::os::unix::fs::symlink(&target, writer.folder.join(name)).unwrap();
+            let before = walk(home.path());
+            assert_eq!(visit.save_transcript(&synthetic_transcript()), refused);
+            assert_eq!(walk(home.path()), before, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_bad_transcript_does_not_block_the_recording_or_its_deletion() {
+        let bad: [fn(&Writer); 5] = [
+            |writer| writer.json(TRANSCRIPT_FILE, &transcript_json(OTHER_ID)),
+            |writer| {
+                let mut newer = transcript_json(ID);
+                newer["version"] = json!(2);
+                writer.json(TRANSCRIPT_FILE, &newer);
+            },
+            |writer| {
+                writer.json(TRANSCRIPT_FILE, &transcript_json(ID));
+                damage(&writer.folder.join(TRANSCRIPT_FILE));
+            },
+            |writer| fs::write(writer.folder.join(TRANSCRIPT_FILE), "").unwrap(),
+            |writer| {
+                writer.json(TRANSCRIPT_FILE, &transcript_json(ID));
+                let file = File::options()
+                    .write(true)
+                    .open(writer.folder.join(TRANSCRIPT_FILE));
+                file.unwrap().set_len(MAX_TRANSCRIPT_BYTES + 1).unwrap();
+            },
+        ];
+        for (index, spoil) in bad.iter().enumerate() {
+            let (home, writer) = saved_home();
+            spoil(&writer);
+            let visit = unlock(home.path(), ID).unwrap();
+            assert_eq!(visit.transcript(), SavedTranscript::Unreadable, "{index}");
+            assert_eq!(visit.read_from(0).unwrap(), speech(5000));
+            visit.delete().unwrap();
+            assert!(!writer.folder.exists(), "{index}");
+        }
+    }
+
+    #[test]
+    fn a_transcript_opens_even_if_all_audio_is_gone() {
+        let (home, writer) = saved_home();
+        writer.json(TRANSCRIPT_FILE, &transcript_json(ID));
+        for number in 1..=3 {
+            fs::remove_file(writer.folder.join(audio_file(number))).unwrap();
+        }
+        let visit = unlock(home.path(), ID).unwrap();
+        assert!(!visit.details().playable);
+        assert_eq!(visit.transcript(), synthetic_transcript().into());
+    }
+
+    #[test]
     fn deletes_one_visit_and_its_leftovers_only() {
         let (home, writer) = saved_home();
         save(home.path(), OTHER_ID);
@@ -1112,6 +1322,9 @@ mod tests {
             "audio-1.wav.age",
             "audio-000000.wav.age",
             "key.age.partial.partial",
+            "transcript.age.bak",
+            "transcript-1.age",
+            "transcript.json",
         ] {
             let path = writer.folder.join(name);
             fs::write(&path, "mine").unwrap();

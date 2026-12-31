@@ -543,6 +543,19 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
+.transcript.timed button.time {
+  flex-basis: auto;
+  align-self: start;
+  min-width: 8rem;
+  color: var(--text);
+  text-align: start;
+}
+
+.transcript.timed .playable p {
+  padding-block: 0.5rem;
+  cursor: pointer;
+}
+
 .transcript.timed p {
   flex: 1 1 14rem;
   min-width: 0;

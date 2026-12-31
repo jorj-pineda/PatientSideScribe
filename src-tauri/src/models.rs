@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use serde::{de::Error, Deserialize, Deserializer, Serialize};
+use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
 use crate::private_files::{create_folders, entry_is, PathError};
@@ -63,6 +63,20 @@ impl From<PathError> for ModelError {
             PathError::Storage => Self::Storage,
         }
     }
+}
+
+/// Which model wrote a transcript. It need not be the one pinned today.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelIdentity {
+    id: String,
+    #[serde(serialize_with = "sha256_to_hex", deserialize_with = "sha256_from_hex")]
+    sha256: [u8; 32],
+}
+
+fn sha256_to_hex<S: Serializer>(digest: &[u8; 32], serializer: S) -> Result<S::Ok, S::Error> {
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    serializer.serialize_str(&hex)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -320,6 +334,13 @@ impl Task {
 
     pub fn model_bytes(&self) -> u64 {
         self.spec.bytes
+    }
+
+    pub fn model(&self) -> ModelIdentity {
+        ModelIdentity {
+            id: self.spec.id.clone(),
+            sha256: self.spec.sha256,
+        }
     }
 
     pub fn stopper(&self) -> Stopper {

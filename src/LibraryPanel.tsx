@@ -14,7 +14,7 @@ import {
 import { PassphraseField, takeSecrets } from "./PassphraseField";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { clockMs } from "./visit";
-import { VisitPlayer } from "./VisitPlayer";
+import { type PlayerControls, VisitPlayer } from "./VisitPlayer";
 
 const lockCheckMs = 1000;
 
@@ -315,6 +315,7 @@ function OpenVisit({
   const recordingText = messages[language].recording;
   const heading = useRef<HTMLHeadingElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const player = useRef<PlayerControls>(null);
   const dialogTitleId = useId();
   const dialogTextId = useId();
   const { ending } = visit;
@@ -342,13 +343,21 @@ function OpenVisit({
       )}
 
       {visit.playable ? (
-        <>
-          <VisitPlayer language={language} visit={visit} onError={onSessionError} />
-          <TranscriptPanel language={language} visitId={visit.id} onSessionError={onSessionError} />
-        </>
+        <VisitPlayer
+          language={language}
+          visit={visit}
+          controls={player}
+          onError={onSessionError}
+        />
       ) : (
         <p className="message error">{text.notPlayable}</p>
       )}
+      <TranscriptPanel
+        language={language}
+        visit={visit}
+        onPlayFrom={(positionMs) => player.current?.playFrom(positionMs)}
+        onSessionError={onSessionError}
+      />
 
       <div className="actions">
         <button type="button" onClick={onLock}>

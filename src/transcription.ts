@@ -11,6 +11,7 @@ const transcriptionErrors = [
   "noAudio",
   "outOfMemory",
   "failed",
+  "notSaved",
   "recording",
   "busy",
   "canceled",
@@ -36,8 +37,14 @@ export type TranscriptEntry = { startMs: number; endMs: number } & (
 export type TranscriptionStatus =
   | { state: "loading" }
   | { state: "transcribing"; percent: number }
-  | { state: "done"; entries: TranscriptEntry[] }
+  | { state: "done" }
   | { state: "failed"; error: TranscriptionError };
+
+/** Matches `SavedTranscript` in `src-tauri/src/transcript_file.rs`. */
+export type SavedTranscript =
+  | { state: "none" }
+  | { state: "ready"; language: SpokenLanguage; entries: TranscriptEntry[] }
+  | { state: "unreadable" };
 
 export const startTranscription = (visitId: string, language: SpokenLanguage) =>
   invoke<void>("start_transcription", { visitId, language });
@@ -46,5 +53,9 @@ export const startTranscription = (visitId: string, language: SpokenLanguage) =>
 export const transcriptionStatus = (visitId: string) =>
   invoke<TranscriptionStatus | null>("transcription_status", { visitId });
 
+/** Returns how the transcription ended if it was too late to cancel it. */
 export const cancelTranscription = (visitId: string) =>
-  invoke<void>("cancel_transcription", { visitId });
+  invoke<TranscriptionStatus | null>("cancel_transcription", { visitId });
+
+export const savedTranscript = (visitId: string) =>
+  invoke<SavedTranscript>("saved_transcript", { visitId });

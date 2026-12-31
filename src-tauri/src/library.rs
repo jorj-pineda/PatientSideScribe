@@ -16,6 +16,7 @@ use age::secrecy::SecretString;
 use crate::{
     playback::{Playback, Player, Speaker},
     saved_visits::{LibraryError, UnlockedVisit, VisitDetails, VisitId},
+    transcript_file::SavedTranscript,
     transcription::{Job, Status, TranscriptionError},
 };
 
@@ -67,7 +68,7 @@ struct State {
 
 struct Session {
     player: Player,
-    /// Ends with the session, along with any text it produced.
+    /// Ends with the session.
     transcription: Option<Job>,
     last_active: Moment,
     last_position_samples: u64,
@@ -83,7 +84,8 @@ impl Session {
 
 impl State {
     /// Silences playback and cancels transcription before it returns. The model
-    /// can still be finishing its last step, but without the key or the visit.
+    /// can still be finishing its last step, but without the key or the visit,
+    /// so nothing more is saved.
     fn lock(&mut self) -> Option<UnlockedVisit> {
         self.generation += 1;
         let session = self.session.take()?;
@@ -234,8 +236,8 @@ impl Library {
             .status())
     }
 
-    /// Replaces any earlier transcript. `start` must return at once, because it
-    /// runs while the library is held.
+    /// The saved transcript stays until the new one replaces it. `start` must
+    /// return at once, because it runs while the library is held.
     pub fn transcribe(
         &self,
         id: &VisitId,
@@ -254,12 +256,19 @@ impl Library {
         Ok(state.session(id)?.transcription.as_ref().map(Job::status))
     }
 
-    pub fn cancel_transcription(&self, id: &VisitId) -> Result<(), LibraryError> {
+    /// Returns the outcome if the transcription had already ended.
+    pub fn cancel_transcription(&self, id: &VisitId) -> Result<Option<Status>, LibraryError> {
         let mut state = self.shared.state_after_expiry();
         let session = state.session(id)?;
-        session.transcription = None;
+        let ended = session.transcription.take().and_then(|job| job.cancel());
         session.touch((self.shared.clock)());
-        Ok(())
+        Ok(ended)
+    }
+
+    /// Reads the file every time, so the interface shows what was really saved.
+    pub fn saved_transcript(&self, id: &VisitId) -> Result<SavedTranscript, LibraryError> {
+        let mut state = self.shared.state_after_expiry();
+        Ok(state.session(id)?.player.transcript())
     }
 
     /// Deletes the unlocked visit. It ends up locked even if that fails.
@@ -273,6 +282,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use std::{
+        fs,
         path::PathBuf,
         sync::{
             atomic::{AtomicUsize, Ordering},
@@ -289,7 +299,7 @@ mod tests {
         playback::{OutputStream, Source},
         saved_visits::{synthetic::*, LibraryError},
         transcription::{Entry, Heard, Recognizer, SpokenLanguage},
-        visit_folder::audio_file,
+        visit_folder::{audio_file, TRANSCRIPT_FILE},
     };
 
     /// Stands in for an audio output. The test decides when it pulls samples.
@@ -378,6 +388,16 @@ mod tests {
 
         fn unlocked() -> Self {
             let rig = Self::new();
+            rig.unlock(ID).unwrap();
+            rig
+        }
+
+        /// Short and already at 16 kHz, so transcribing it again and again is fast.
+        fn brief() -> Self {
+            let home = tempdir().unwrap();
+            let writer = Writer::new(home.path(), ID);
+            writer.write(&audio_file(1), &wav(16_000, &speech(1600)));
+            let rig = Self::with_visit(home, writer.folder, FakeState::default());
             rig.unlock(ID).unwrap();
             rig
         }
@@ -890,6 +910,16 @@ mod tests {
         }
     }
 
+    impl Rig {
+        fn transcript(&self) -> SavedTranscript {
+            self.library.saved_transcript(&id(ID)).unwrap()
+        }
+
+        fn files(&self) -> Vec<(PathBuf, Vec<u8>)> {
+            files(&self.folder)
+        }
+    }
+
     impl Running {
         /// Lets the step end and waits for the thread to let go of the model.
         fn finish(self, models: &ModelStore) {
@@ -902,6 +932,13 @@ mod tests {
 
     fn models() -> ModelStore {
         ModelStore::pinned().unwrap()
+    }
+
+    fn ready(entries: Vec<Entry>) -> SavedTranscript {
+        SavedTranscript::Ready {
+            language: SpokenLanguage::Spanish,
+            entries,
+        }
     }
 
     fn heard(start_ms: u64, end_ms: u64, samples: usize) -> Entry {
@@ -928,7 +965,8 @@ mod tests {
             },
             heard(11_000, 12_000, 32_000),
         ];
-        assert_eq!(rig.result(), Status::Done { entries });
+        assert_eq!(rig.result(), Status::Done);
+        assert_eq!(rig.transcript(), ready(entries));
         // The model is free again, and playback was not disturbed.
         assert!(models.begin(|| false).is_ok());
         assert_eq!(rig.pull(5000), speech(5000));
@@ -937,6 +975,7 @@ mod tests {
     #[test]
     fn locking_mid_step_returns_at_once_and_a_late_result_never_shows() {
         let (rig, models) = (Rig::unlocked(), models());
+        let before = rig.files();
         let running = rig.transcribing(&models);
         rig.library.lock();
         assert_eq!(
@@ -950,13 +989,147 @@ mod tests {
         assert_eq!(second, Err(ModelError::Busy.into()));
         running.finish(&models);
         assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
+        assert_eq!(rig.transcript(), SavedTranscript::None);
+        assert_eq!(rig.files(), before);
 
         rig.transcribe(&models, None).unwrap();
-        let entries = vec![heard(1000, 12_000, 192_000)];
-        assert_eq!(rig.result(), Status::Done { entries });
+        assert_eq!(rig.result(), Status::Done);
         rig.library.lock();
+        assert_eq!(
+            rig.library.saved_transcript(&id(ID)),
+            Err(LibraryError::Locked)
+        );
         rig.unlock(ID).unwrap();
         assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
+        assert_eq!(rig.transcript(), ready(vec![heard(1000, 12_000, 192_000)]));
+    }
+
+    #[test]
+    fn reopens_after_a_restart_and_plays_the_line_after_a_gap() {
+        let (rig, models) = (Rig::new(), models());
+        damage(&rig.folder.join(audio_file(2)));
+        rig.unlock(ID).unwrap();
+        rig.transcribe(&models, None).unwrap();
+        assert_eq!(rig.result(), Status::Done);
+        let Rig {
+            home,
+            folder,
+            library,
+            ..
+        } = rig;
+        drop(library);
+
+        let rig = Rig::with_visit(home, folder, FakeState::default());
+        for (path, bytes) in rig.files() {
+            let leaked = bytes.windows(8).any(|w| w == b" samples");
+            assert!(!leaked, "{path:?}");
+        }
+        rig.unlock(ID).unwrap();
+        let SavedTranscript::Ready { entries, .. } = rig.transcript() else {
+            panic!("no transcript");
+        };
+        let Entry::Speech { start_ms, .. } = entries[2] else {
+            panic!("no speech after the gap");
+        };
+        assert_eq!(start_ms, 11_000);
+        rig.library.seek(&id(ID), start_ms).unwrap();
+        rig.library.play(&id(ID)).unwrap();
+        assert_eq!(rig.pull(1000), speech(12_000)[11_000..]);
+
+        // A line whose audio was lost later stops there and plays nothing else.
+        rig.library.pause();
+        rig.library.seek(&id(ID), 5000).unwrap();
+        rig.library.play(&id(ID)).unwrap();
+        rig.wait_for(Playback::Unreadable {
+            position_ms: 5000,
+            until_ms: 10_000,
+        });
+
+        let partial = format!("{TRANSCRIPT_FILE}.partial");
+        fs::write(rig.folder.join(partial), "cut").unwrap();
+        rig.library.delete(&id(ID)).unwrap();
+        assert!(!rig.folder.exists());
+    }
+
+    #[test]
+    fn a_second_try_replaces_the_transcript_only_if_it_succeeds() {
+        let (rig, models) = (Rig::brief(), models());
+        rig.transcribe(&models, None).unwrap();
+        assert_eq!(rig.result(), Status::Done);
+        let (before, transcript) = (rig.files(), rig.transcript());
+
+        let running = rig.transcribing(&models);
+        assert_eq!(rig.library.cancel_transcription(&id(ID)), Ok(None));
+        running.finish(&models);
+        assert_eq!(rig.files(), before);
+
+        rig.transcribe(&models, Some(mpsc::channel().1)).unwrap();
+        let error = TranscriptionError::Failed;
+        assert_eq!(rig.result(), Status::Failed { error });
+        assert_eq!(rig.files(), before);
+        assert_eq!(rig.transcript(), transcript);
+
+        rig.transcribe(&models, None).unwrap();
+        assert_eq!(rig.result(), Status::Done);
+        assert_ne!(rig.files(), before);
+        assert_eq!(rig.transcript(), transcript);
+        // Too late to cancel, so the answer says that it was saved.
+        let ended = rig.library.cancel_transcription(&id(ID));
+        assert_eq!(ended, Ok(Some(Status::Done)));
+        assert_eq!(rig.transcript(), transcript);
+    }
+
+    #[test]
+    fn reports_a_transcript_that_cannot_be_saved() {
+        let (rig, models) = (Rig::unlocked(), models());
+        fs::create_dir(rig.folder.join(TRANSCRIPT_FILE)).unwrap();
+        rig.transcribe(&models, None).unwrap();
+        let error = TranscriptionError::NotSaved;
+        assert_eq!(rig.result(), Status::Failed { error });
+        assert_eq!(rig.transcript(), SavedTranscript::Unreadable);
+        assert!(models.begin(|| false).is_ok());
+    }
+
+    /// Stops at many moments around the save. Whichever side wins, the folder
+    /// must not change once the call has returned.
+    #[test]
+    fn nothing_is_written_after_locking_canceling_or_deleting() {
+        let (rig, models) = (Rig::brief(), models());
+        let mut saved = 0;
+        for round in 0..60_u32 {
+            let running = rig.transcribing(&models);
+            running.gate.send(()).unwrap();
+            let sent = Instant::now();
+            while sent.elapsed() < Duration::from_micros(5) * round {
+                std::hint::spin_loop();
+            }
+            if round % 2 == 0 {
+                rig.library.lock();
+            } else {
+                rig.library.cancel_transcription(&id(ID)).unwrap();
+            }
+            let after = rig.files();
+            models.wait_until_idle();
+            assert!(rig.files() == after, "round {round}");
+            assert!(after
+                .iter()
+                .all(|(path, _)| path.extension() != Some("partial".as_ref())));
+            let transcript = rig.folder.join(TRANSCRIPT_FILE);
+            if transcript.exists() {
+                saved += 1;
+                fs::remove_file(transcript).unwrap();
+            }
+            if round % 2 == 0 {
+                rig.unlock(ID).unwrap();
+            }
+        }
+        println!("saved before the stop in {saved} of 60 rounds");
+
+        let running = rig.transcribing(&models);
+        running.gate.send(()).unwrap();
+        rig.library.delete(&id(ID)).unwrap();
+        models.wait_until_idle();
+        assert!(!rig.folder.exists());
     }
 
     #[test]
@@ -969,12 +1142,13 @@ mod tests {
     }
 
     #[test]
-    fn canceling_keeps_the_visit_open_and_forgets_the_text() {
+    fn canceling_keeps_the_visit_open_and_saves_nothing() {
         let (rig, models) = (Rig::unlocked(), models());
         let running = rig.transcribing(&models);
         rig.library.cancel_transcription(&id(ID)).unwrap();
         running.finish(&models);
         assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
+        assert_eq!(rig.transcript(), SavedTranscript::None);
         assert!(rig.status().is_ok());
     }
 
