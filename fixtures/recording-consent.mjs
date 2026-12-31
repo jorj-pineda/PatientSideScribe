@@ -27,7 +27,7 @@ const cases = [
     start: "Iniciar grabación",
     starting: "Iniciando…",
     recording: "Grabando",
-    lid: "También termina si cierra la tapa",
+    lid: "Si cierra la tapa o elige «Reposo» o «Suspender», también termina.",
     maySleep: "La aplicación no pudo mantener activa la computadora.",
     panels: ["Grabar una consulta", "Sus grabaciones", "Modelo de transcripción", "Modelo para detectar voces simultáneas (opcional)"],
   },

@@ -429,7 +429,8 @@ encrypted, and shows none of its text until you unlock the library. The list und
 shows the progress and lets you cancel.
 
 The app asks the computer not to fall asleep while it transcribes. Closing the lid or choosing
-Sleep still pauses the work. We checked the request on one Mac, and it has not run on Windows.
+Sleep still pauses the work. We verified the request during transcription on one Mac.
+We have yet to test transcription on a physical Windows computer.
 
 Transcription stops if you lock the library, start a recording, or quit. For an older recording
 with its own passphrase, it also stops if you close that recording or open another. The app drops

@@ -649,7 +649,7 @@ export const messages: Record<Language, Messages> = {
         starting:
           "El micrófono puede activarse ahora. Es posible que su computadora le pida permiso.",
         recording:
-          "El micrófono está encendido. Si cierra o recarga esta ventana, la grabación termina. También termina si cierra la tapa o elige «Reposo» o «Suspender».",
+          "El micrófono está encendido. Si cierra o recarga esta ventana, la grabación termina. Si cierra la tapa o elige «Reposo» o «Suspender», también termina.",
         stopping:
           "El micrófono está apagado. La aplicación está guardando los últimos segundos.",
       },
