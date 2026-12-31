@@ -1,48 +1,68 @@
 # Threat model
 
-This page covers the library key. The rest of the threat model is part of
-[step 5 of the roadmap](../roadmap.md#step-5-release).
+Patient Side Scribe 0.1 relies on a trusted app and operating system on macOS
+and Windows. It encrypts saved visits in your home folder.
 
-## What the library key protects
+## Stolen files
 
-Someone who copies the `Patient Side Scribe` folder, for example from a stolen disk or a
-synced folder, cannot read recordings or transcripts without the passphrase or
-the recovery code. They can see how many recordings there are, when they were made,
-and about how long they are.
+A copy of the `Patient Side Scribe` folder reveals visit counts, approximate
+dates and lengths, and which visits have transcripts. File names, sizes, and
+timestamps remain visible. Audio, transcripts, and visit details are encrypted.
 
-They can also try to guess the passphrase on their own computers. The app uses scrypt with
-256 MiB of memory for each guess, which makes guessing slow. It does not make a weak
-passphrase strong. The recovery code is random and has 140 bits, so guessing it is not
-practical.
+Each new visit has a key locked with the library's public key. The app keeps
+two encrypted copies of the corresponding private key. Your passphrase opens
+one. The random 140-bit recovery code opens the other. Anyone with a copy of the
+folder and either secret can read your visits. Resetting the passphrase does not
+change the recovery code. Visits in formats 1 and 2 still need their own
+passphrases.
 
-Changing the passphrase does not change the library's private key. Someone who has an old copy
-of the files and the old passphrase can still open recordings, including new ones they
-copy later.
+A thief can guess passphrases offline. Each scrypt guess uses 256 MiB of memory,
+but a weak passphrase is still vulnerable.
 
-## What it does not protect
+## Backups and synced copies
 
-- **A swapped public key.** Recording needs no secret, so the app cannot prove that the public
-  key is yours at that moment. It checks that the key matches the ID in the names of all three
-  files. Someone who can write to the folder can replace the key and rename the files to
-  match. New recordings would then open for that person and not for you. The app detects
-  the swap the next time you unlock the library or use the recovery code, and refuses to continue.
-  Recordings made before the swap stay safe. Recordings made during it cannot be recovered
-  without the other person's key.
-- **Software that runs as you.** It can read the screen, the passphrase as you type it, and the
-  app's memory while the library is unlocked. It can also delete recordings.
-- **Deletion.** Anyone who can use your computer account can delete recordings, in the app
-  or in the file manager. The app asks for confirmation but not for the passphrase.
-- **Lost secrets.** Without the passphrase and the recovery code, nobody can open the
-  recordings. We cannot help.
-- **Old copies.** Backups and synced copies keep deleted recordings and earlier key files.
+A sync service can copy visits and key files to other devices or cloud storage.
+It may spread deletions or keep earlier versions. Deleting a visit locally
+cannot erase every copy. Backups may also include unencrypted audio you
+extracted outside the app.
 
-## While the app runs
+Resetting your passphrase keeps the same private key. Someone with an old
+backup and its passphrase can open newer visits from that library if they
+copy them later.
 
-- Recording uses only the public key. The app drops the private key before the microphone opens.
-- The private key stays in the Rust side of the app. It is dropped after five idle minutes, and
-  when you lock the library, start a recording, reload the window, or quit.
-- A transcription holds the key of one recording and never the library's key.
-- The recovery code reaches the interface once, during setup. It is not written to a file or a
-  log. It stays in memory until setup ends.
-- Dropping a key releases its memory. We have not checked that every copy is overwritten. Copies
-  in swap files, crash reports, or the interface's memory can last longer.
+[Back up the whole folder](../README.md#back-up-your-library). Keep the recovery
+code separately on paper. The app shows it during setup and never saves or
+logs it. Losing both secrets locks you out. Neither replaces a missing visit key.
+
+## File changes and malware
+
+Anyone using your account can delete locked visits. Recording requires only
+the public key. The app checks its ID against the three library file names.
+Someone who swaps the key and renames the files to match can decrypt new
+recordings they copy. Only their private key opens those recordings. The next
+unlock or recovery attempt detects a swap that is still in place.
+
+Earlier visits stay unreadable to them. Someone who can change the folder can
+also add or replace whole visits, and the app cannot tell.
+
+Malware running as you can capture keystrokes, read the screen, or copy
+decrypted audio and keys from memory. The Rust backend drops the private key
+after five idle minutes, before recording, and when you lock, reload, or quit.
+Transcription can continue through idle lock with one visit key. The transcript
+stays hidden until unlock. Copies may persist in memory, swap, or crash reports.
+
+## Model files and native code
+
+On import and before use, the app checks each model's size and SHA-256 digest
+against its built-in catalog. It rejects mismatches. A compromised app could
+change both the catalog and the check.
+
+The app passes verified bytes to whisper.cpp for transcription and to tract
+for optional overlap detection. Both run inside the app. A matching file can
+still produce an inaccurate transcript or trigger a parser bug.
+A native code flaw could expose decrypted visits or let an attacker run
+code with your permissions.
+
+[Dependency checks](../README.md#check-dependencies) flag known network clients.
+Native code can still call system network functions directly. Testing the app
+and its webview for connections remains a [release requirement](../roadmap.md#step-5-release).
