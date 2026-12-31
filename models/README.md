@@ -57,6 +57,36 @@ Two clips of about four seconds took 10 to 12 seconds with a chosen language and
 check the timing of lines and gaps. They say nothing about accuracy or the speed of a
 long visit. With English chosen, the model translated the Spanish clip into English.
 
+## Test the overlapping voices model
+
+[overlap.json](overlap.json) pins one optional model, an ONNX conversion of
+[pyannote segmentation 3.0](https://huggingface.co/pyannote/segmentation-3.0). Verify a local file with
+`node models/verify.mjs pyannote-segmentation-3.0 "/path/to/model.onnx"`.
+
+[overlap.rs](../src-tauri/src/overlap.rs) runs it on the CPU with tract. It hears 10 seconds at a
+time in steps of 5 seconds and marks a moment when the chance of two voices is at least
+one half for 12 frames, about 0.2 seconds. It never joins audio across a gap.
+
+This test imports the real file into a temporary folder and runs it on two 16 kHz mono WAV files. It fails
+unless it marks the first, where voices overlap, and marks nothing in the second, where people
+take turns.
+
+```sh
+PSS_OVERLAP_MODEL="/path/to/model.onnx" \
+PSS_OVERLAP_WAV="/path/to/overlap.wav" \
+PSS_TURNS_WAV="/path/to/turns.wav" \
+cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe \
+  overlap::tests::the_real_model_tells_overlapping_voices_from_turns -- --exact --ignored --nocapture
+```
+
+To run both real models on an encrypted synthetic visit with a gap, add `PSS_TURBO_MODEL` and use
+`whisper::tests::marks_overlapping_voices_in_a_synthetic_visit_with_the_real_models`. The clips can
+last up to 10 seconds. The test also checks that the text is the same with and without the check.
+
+On December 30, 2026, both passed on a MacBook Pro with an M1 Pro, using synthetic clips `011.wav` (overlap) and `024.wav`
+(turns). The model marked 1.887 to 3.473 seconds in the first and nothing in the second. Two clips say
+nothing about accuracy in a real visit. The check has not run on Windows.
+
 ## Updating a candidate
 
 Check the [converted models](https://huggingface.co/ggerganov/whisper.cpp)
@@ -69,4 +99,6 @@ download link in the main README and the expected values in `models.rs`.
 [OpenAI licenses the Whisper weights under MIT](https://github.com/openai/whisper#license).
 The conversion repository also lists MIT. If redistributing the weights,
 include the [copyright and permission notice](https://github.com/openai/whisper/blob/main/LICENSE).
+The overlapping voices model is also MIT, Copyright (c) 2022 CNRS, and needs
+[its notice](https://huggingface.co/pyannote/segmentation-3.0/blob/main/LICENSE).
 This repository includes no weights.

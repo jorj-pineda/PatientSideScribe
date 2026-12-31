@@ -169,7 +169,8 @@ at `81f7cca`. Only the Mac had its wake request verified with the operating syst
 
 Turbo [misses the targets](models/screen/turbo-status.md) in both languages.
 The [two-voice screen](models/screen/mixed.md) measured mixed speech and
-overlap outside the app. Across-room recordings on both computers and the
+overlap outside the app. An optional, off-by-default check marks where voices
+may overlap. Its accuracy and its use on Windows are untested. Across-room recordings on both computers and the
 8 GB benchmark remain open.
 
 - [x] Run one transcription job at a time, with the key for that visit only. Keep
