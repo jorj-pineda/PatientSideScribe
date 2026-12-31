@@ -412,7 +412,7 @@ export const messages: Record<Language, Messages> = {
       heading: "Your recordings",
       estimates:
         "While a recording is closed, its date and length are estimates from file dates and names. They can be wrong.",
-      empty: "No recordings yet.",
+      empty: "No recordings to show.",
       refresh: "Refresh list",
       skipped: (count) =>
         count === 1
@@ -623,7 +623,7 @@ export const messages: Record<Language, Messages> = {
     recording: {
       heading: "Grabar una consulta",
       about:
-        "La aplicación pide permiso antes de grabar. Las grabaciones se guardan cifradas en la computadora. Si cierra la tapa o elige “Reposo” o “Suspender”, la grabación termina.",
+        "Pida permiso a todos antes de grabar. Las grabaciones se guardan cifradas en la computadora. Si cierra la tapa o elige “Reposo” o “Suspender”, la grabación termina.",
       blocked: "Para poder grabar, primero complete el paso en “Sus grabaciones”, más abajo.",
       open: "Grabar una consulta…",
       openAnother: "Grabar otra consulta…",
@@ -802,7 +802,7 @@ export const messages: Record<Language, Messages> = {
       heading: "Sus grabaciones",
       estimates:
         "Mientras una grabación está cerrada, su fecha y duración son estimaciones según las fechas y los nombres de los archivos. Pueden ser incorrectas.",
-      empty: "No hay grabaciones.",
+      empty: "No hay grabaciones para mostrar.",
       refresh: "Actualizar la lista",
       skipped: (count) =>
         count === 1
@@ -964,7 +964,7 @@ export const messages: Record<Language, Messages> = {
       about:
         "Para transcribir, la aplicación necesita este modelo. Descargue ggml-large-v3-turbo.bin (1.6 GB) e impórtelo aquí. El enlace está en el archivo README. La aplicación guarda su propia copia.",
       missing: "No hay ningún modelo.",
-      present: "Hay un modelo guardado. Compruebe que esté completo y sin cambios.",
+      present: "Hay un modelo guardado. Verifique que esté completo y sin cambios.",
       import: "Importar modelo…",
       replace: "Reemplazar modelo…",
       verify: "Verificar modelo",
