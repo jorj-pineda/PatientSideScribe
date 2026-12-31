@@ -35,10 +35,10 @@ const cases = [
     missing: "No hay ningún modelo.",
     present: "Hay un modelo guardado.",
     import: "Importar modelo…",
-    importing: "Importando y comprobando el modelo.",
+    importing: "Importando y verificando el modelo.",
     imported: "Modelo importado.",
     replace: "Reemplazar modelo…",
-    verify: "Comprobar modelo",
+    verify: "Verificar modelo",
     verified: "El modelo está completo y sin cambios.",
     cancel: "Cancelar",
     retry: "Intentar de nuevo",
@@ -53,7 +53,7 @@ const cases = [
     notInstalled: "El modelo ya no está en la computadora.",
     unsafeLocation: "Hay un enlace o un elemento inesperado",
     stoppedByRecording: "La grabación tiene prioridad",
-    otherField: "Frase de contraseña de la biblioteca",
+    otherField: "Contraseña de la biblioteca",
     overlapRegion: "Modelo para detectar voces simultáneas (opcional)",
     overlapWrongFile: "Elija el archivo model.onnx",
   },
@@ -84,7 +84,7 @@ export async function checkModelSetup(page) {
         }
         if (command === "microphone_name") return "Synthetic Microphone";
         if (command === "begin_recording_consent") {
-          return { attemptId: "1", promptVersion: "recording-1" };
+          return { attemptId: "1", promptVersion: "recording-2" };
         }
         if (command === "start_recording") {
           window.phase = "starting";

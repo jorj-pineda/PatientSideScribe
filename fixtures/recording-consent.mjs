@@ -24,14 +24,14 @@ const cases = [
     title: "Antes de grabar",
     microphone: "La grabación usará este micrófono: ",
     microphoneMissing: "La aplicación no encontró ningún micrófono.",
-    ask: "Pregunte en voz alta a cada persona",
-    acknowledge: "Pregunté a todos y cada persona dijo que sí.",
+    ask: "Pregúntele en voz alta a cada persona",
+    acknowledge: "Les pregunté a todos y cada persona dijo que sí.",
     decline: "No grabar",
     declined: "Eligió no grabar. No se grabó ni se guardó nada.",
     start: "Iniciar grabación",
     starting: "Iniciando…",
     recording: "Grabando",
-    lid: "Si cierra la tapa o elige «Reposo» o «Suspender», también termina.",
+    lid: "Si cierra la tapa o elige “Reposo” o “Suspender”, también termina.",
     maySleep: "La aplicación no pudo mantener activa la computadora.",
     panels: ["Grabar una consulta", "Sus grabaciones", "Modelo de transcripción", "Modelo para detectar voces simultáneas (opcional)"],
   },
@@ -57,7 +57,7 @@ export async function checkRecordingConsent(page) {
         if (command === "has_model") return false;
         if (command === "begin_recording_consent") {
           window.calls.push(command);
-          return { attemptId: String(++attempt), promptVersion: "recording-1" };
+          return { attemptId: String(++attempt), promptVersion: "recording-2" };
         }
         if (command === "microphone_name") return window.microphone;
         window.calls.push([command, args]);
@@ -118,7 +118,7 @@ export async function checkRecordingConsent(page) {
     await start.click();
     await page.getByRole("heading", { name: labels.starting }).waitFor();
     expected.push(["start_recording", {
-      confirmation: { attemptId: "3", promptVersion: "recording-1", acknowledged: true },
+      confirmation: { attemptId: "3", promptVersion: "recording-2", acknowledged: true },
     }]);
     assert.deepEqual(await page.evaluate(() => window.calls), expected);
 

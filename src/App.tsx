@@ -4,6 +4,7 @@ import {
   type Language,
   languageNames,
   languages,
+  locales,
   messages,
   preferredLanguage,
 } from "./i18n";
@@ -48,7 +49,7 @@ export function App() {
   }
 
   useEffect(() => {
-    document.documentElement.lang = language;
+    document.documentElement.lang = locales[language];
   }, [language]);
 
   // Show Stop immediately after Rust accepts Start. A failed status read
@@ -127,7 +128,7 @@ function LanguagePicker({
     <fieldset className="language-picker">
       <legend className="visually-hidden">{messages[language].language}</legend>
       {languages.map((option) => (
-        <label key={option} lang={option}>
+        <label key={option} lang={locales[option]}>
           <input
             type="radio"
             name="language"

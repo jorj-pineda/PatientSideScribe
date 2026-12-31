@@ -1213,7 +1213,7 @@ mod tests {
                 "id": name,
                 "key": "library",
                 "confirmedAtUnixMs": 1_900_000_000_000_u64,
-                "promptVersion": "recording-1",
+                "promptVersion": "recording-2",
                 "ending": { "kind": "interrupted", "reason": "deviceLost" },
                 "durationMs": 5300,
                 "possibleGaps": 2,

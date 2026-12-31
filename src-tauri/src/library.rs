@@ -881,7 +881,7 @@ mod tests {
         assert_eq!(rig.open(name), Err(LibraryError::Locked));
         rig.unlock_library(LIBRARY_PASSPHRASE).unwrap();
         let details = to_value(rig.open(name).unwrap()).unwrap();
-        assert_eq!(details["promptVersion"], "recording-1");
+        assert_eq!(details["promptVersion"], "recording-2");
         assert_eq!(details["ending"]["kind"], "stopped");
         assert_eq!(details["durationMs"], 6000);
         rig.library.play(&id).unwrap();

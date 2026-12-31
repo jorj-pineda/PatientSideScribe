@@ -67,6 +67,7 @@ release transcription model memory before loading the summarizer.
 When phone work starts, phones must complete every supported workflow on-device
 without a desktop. Support English and Spanish from 0.1 onward, including consent, settings,
 errors, transcription, and all subsequent patient-facing features.
+Write Spanish for patients in Mexico, not Spain. Address the patient as usted.
 
 ## Visit storage and recovery
 
