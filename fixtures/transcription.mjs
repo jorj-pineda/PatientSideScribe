@@ -192,7 +192,12 @@ async function checkTranscription(page, labels) {
   const seesStatus = text => panel.getByRole("status").getByText(text).waitFor();
   const report = job => page.evaluate(next => (window.job = next), job);
   const save = saved => page.evaluate(next => (window.saved = next), saved);
-  const ready = list => ({ state: "ready", language: "auto", entries: list });
+  const ready = (list, overlap = { state: "skipped" }) => ({
+    state: "ready",
+    language: "auto",
+    entries: list,
+    overlap,
+  });
   async function finish(list) {
     await save(ready(list));
     await report({ state: "done" });
@@ -220,7 +225,7 @@ async function checkTranscription(page, labels) {
   await button("start").focus();
   await page.keyboard.press("Enter");
   await seesStatus(labels.loading);
-  assert.deepEqual(await calls(), [["start_transcription", { visitId, language: "es" }]]);
+  assert.deepEqual(await calls(), [["start_transcription", { visitId, language: "es", checkOverlap: false }]]);
   await page.waitForFunction(() => document.activeElement?.closest('[role="status"]'));
   assert.ok(await panel.getByRole("radio", { name: labels.auto }).isDisabled());
 

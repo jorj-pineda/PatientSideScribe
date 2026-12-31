@@ -142,6 +142,7 @@ mod tests {
         library::Library,
         library_key::synthetic::{LIBRARY, PASSPHRASE as LIBRARY_PASSPHRASE},
         models::ModelStore,
+        overlap::{Overlap, OverlapCheck},
         playback::{OutputStream, Source, Speaker},
         saved_visits::{synthetic::*, VisitId},
         stay_awake::StayAwake,
@@ -168,12 +169,11 @@ mod tests {
             (reader.spec().channels, reader.spec().sample_rate),
             (1, 16_000)
         );
-        let clip: Vec<i16> = reader.into_samples().map(Result::unwrap).collect();
-        assert!(clip.len() <= 80_000, "the clip must fit in one part");
-        clip
+        reader.into_samples().map(Result::unwrap).collect()
     }
 
     fn padded(number: u32, clip: &[i16]) -> Vec<u8> {
+        assert!(clip.len() <= 80_000, "the clip must fit in one part");
         let mut part = clip.to_vec();
         part.resize(80_000, 0);
         numbered_wav(number, 16_000, &part).unwrap()
@@ -211,7 +211,9 @@ mod tests {
         let start = |visit: &VisitId, language| {
             library.open(home, visit, None, || false).unwrap();
             let data = data.clone();
-            let load = move |task: &Task| Whisper::load(task, &data);
+            let load = move |task: &Task| {
+                Whisper::load(task, &data).map(|whisper| (whisper, OverlapCheck::Skipped))
+            };
             library
                 .transcribe(
                     visit,
@@ -228,7 +230,9 @@ mod tests {
             unlock();
             library.open(home, visit, None, || false).unwrap();
             match library.saved_transcript(visit).unwrap() {
-                SavedTranscript::Ready { language, entries } if language == chosen => entries,
+                SavedTranscript::Ready {
+                    language, entries, ..
+                } if language == chosen => entries,
                 other => panic!("{other:?}"),
             }
         };
@@ -288,5 +292,90 @@ mod tests {
         println!("deleted in {:?}", began.elapsed());
         assert!(models.begin(|| false).is_ok(), "the model was still loaded");
         assert!(!folder(home, ID).exists());
+    }
+
+    /// Overlapping voices, five missing seconds, and voices in turns, through the
+    /// library and both real models. Prints what comes from the synthetic clips.
+    #[test]
+    #[ignore = "needs PSS_TURBO_MODEL, PSS_OVERLAP_MODEL, PSS_OVERLAP_WAV, and PSS_TURNS_WAV"]
+    fn marks_overlapping_voices_in_a_synthetic_visit_with_the_real_models() {
+        let temporary = tempdir().unwrap();
+        let (home, data) = (temporary.path(), temporary.path().join("data"));
+        fs::create_dir_all(data.join("models")).unwrap();
+        for (variable, file) in [
+            ("PSS_TURBO_MODEL", "ggml-large-v3-turbo.bin"),
+            ("PSS_OVERLAP_MODEL", "pyannote-segmentation-3.0.onnx"),
+        ] {
+            fs::copy(path(variable), data.join("models").join(file)).unwrap();
+        }
+        LIBRARY.install(home);
+        let writer = Writer::for_library(home, ID, &LIBRARY.identity.to_public());
+        let (overlap, turns) = (clip("PSS_OVERLAP_WAV"), clip("PSS_TURNS_WAV"));
+        for (number, clip) in [(1, &overlap), (4, &turns)] {
+            let (one, two) = clip.split_at(clip.len().min(80_000));
+            writer.write(&audio_file(number), &padded(number, one));
+            writer.write(&audio_file(number + 1), &padded(number + 1, two));
+        }
+        writer.write(&audio_file(3), &padded(3, &[]));
+        damage(&writer.folder.join(audio_file(3)));
+
+        let models = ModelStore::pinned().unwrap();
+        let library = Library::new(NoSpeaker);
+        let visit = id(ID);
+        let mut texts = Vec::new();
+        for check in [false, true] {
+            let open = || {
+                let passphrase = LIBRARY_PASSPHRASE.into();
+                library.unlock(home, passphrase, || false).unwrap();
+                library.open(home, &visit, None, || false).unwrap();
+            };
+            open();
+            let data = data.clone();
+            let load = move |task: &Task| {
+                let whisper = Whisper::load(task, &data)?;
+                let overlap = if check {
+                    OverlapCheck::load(task, &data)
+                } else {
+                    OverlapCheck::Skipped
+                };
+                Ok((whisper, overlap))
+            };
+            let start = |unlocked, task| {
+                Job::start(unlocked, task, SpokenLanguage::Auto, StayAwake::begin, load)
+            };
+            let began = Instant::now();
+            library
+                .transcribe(&visit, || models.begin(|| false), start)
+                .unwrap();
+            loop {
+                match library.transcription(&visit).unwrap().unwrap() {
+                    Status::Done => break,
+                    Status::Failed { error } => panic!("{error:?}"),
+                    _ => thread::sleep(Duration::from_millis(20)),
+                }
+            }
+            println!("check: {check}, {:?}", began.elapsed());
+            library.lock();
+            open();
+            let SavedTranscript::Ready {
+                entries, overlap, ..
+            } = library.saved_transcript(&visit).unwrap()
+            else {
+                panic!("no transcript");
+            };
+            println!("{entries:#?} {overlap:?}");
+            texts.push(entries);
+            match overlap {
+                Overlap::Skipped => assert!(!check),
+                Overlap::Completed { intervals, .. } => {
+                    assert!(check && !intervals.is_empty());
+                    // None in the turns after the gap.
+                    assert!(intervals.iter().all(|interval| interval.end_ms <= 10_000));
+                }
+                Overlap::Unavailable => panic!("the check did not run"),
+            }
+            library.lock();
+        }
+        assert_eq!(texts[0], texts[1], "the check changed the text");
     }
 }

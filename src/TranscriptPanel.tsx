@@ -122,7 +122,7 @@ export function TranscriptPanel({
   async function start() {
     setWork({ state: "starting" });
     try {
-      await startTranscription(visitId, spoken);
+      await startTranscription(visitId, spoken, false);
       setWork({ state: "loading" });
     } catch (failure) {
       const error = toTranscriptionError(failure);

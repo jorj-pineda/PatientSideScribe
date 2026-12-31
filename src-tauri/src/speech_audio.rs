@@ -14,6 +14,7 @@ use rubato::{
 use crate::saved_visits::UnlockedVisit;
 
 pub const SPEECH_RATE: u32 = 16_000;
+pub const SAMPLES_PER_MS: u64 = SPEECH_RATE as u64 / 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeechError {

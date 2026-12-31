@@ -19,8 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     models::{ModelError, ModelKind, Stopper, Task},
+    overlap::{Overlap, OverlapCheck},
     saved_visits::UnlockedVisit,
-    speech_audio::{Part, SpeechAudio, SpeechError, SPEECH_RATE},
+    speech_audio::{Part, SpeechAudio, SpeechError, SAMPLES_PER_MS, SPEECH_RATE},
     transcript_file::Transcript,
 };
 
@@ -31,7 +32,6 @@ const CUT_RANGE: usize = 5 * SPEECH_RATE as usize;
 const CUT_STEP: usize = SPEECH_RATE as usize / 10;
 /// Whisper counts time in steps of 10 ms.
 const SAMPLES_PER_TICK: u64 = SPEECH_RATE as u64 / 100;
-const SAMPLES_PER_MS: u64 = SPEECH_RATE as u64 / 1000;
 
 /// What people spoke in the visit, whatever language the interface is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,14 +183,14 @@ impl Drop for Job {
 
 impl Job {
     /// Returns at once. The work holds `task` until the model is out of memory,
-    /// so two models are never loaded together. It also holds what `stay_awake`
-    /// returns for as long as it runs.
+    /// so two recognizers are never loaded together. It also holds what
+    /// `stay_awake` returns for as long as it runs.
     pub fn start<R: Recognizer, A>(
         visit: Arc<UnlockedVisit>,
         task: Task,
         language: SpokenLanguage,
         stay_awake: impl FnOnce() -> A + Send + 'static,
-        load: impl FnOnce(&Task) -> Result<R, TranscriptionError> + Send + 'static,
+        load: impl FnOnce(&Task) -> Result<(R, OverlapCheck), TranscriptionError> + Send + 'static,
     ) -> Result<Self, TranscriptionError> {
         let borrowed = Arc::downgrade(&visit);
         let job = Self {
@@ -222,12 +222,13 @@ impl Job {
                 return;
             };
             let mut progress = lock(&progress);
-            let saved = result.and_then(|entries| {
+            let saved = result.and_then(|(entries, overlap)| {
                 task.keep_going()?;
                 let transcript = Transcript {
                     model: task.model(ModelKind::Speech),
                     language,
                     entries,
+                    overlap,
                 };
                 let visit = progress.visit.as_ref();
                 visit
@@ -296,12 +297,12 @@ fn transcribe<R: Recognizer>(
     visit: Weak<UnlockedVisit>,
     task: &Task,
     language: SpokenLanguage,
-    load: impl FnOnce(&Task) -> Result<R, TranscriptionError>,
+    load: impl FnOnce(&Task) -> Result<(R, OverlapCheck), TranscriptionError>,
     report: impl Fn(u8),
-) -> Result<Vec<Entry>, TranscriptionError> {
+) -> Result<(Vec<Entry>, Overlap), TranscriptionError> {
     let audio = SpeechAudio::new(visit)?;
     let total = audio.end().max(1);
-    let mut model = load(task)?;
+    let (mut model, mut overlap) = load(task)?;
     report(0);
     let mut entries = Vec::new();
     for window in Windows::new(audio) {
@@ -321,13 +322,14 @@ fn transcribe<R: Recognizer>(
                 task.keep_going()?;
                 let spoken = heard?.into_iter().filter(|h| !h.text.trim().is_empty());
                 entries.extend(spoken.map(|heard| place(heard, &range)));
+                overlap.hear(start, &samples, || task.keep_going())?;
                 range.end
             }
         };
         task.keep_going()?;
         report((done * 100 / total) as u8);
     }
-    Ok(entries)
+    Ok((entries, overlap.finish()))
 }
 
 /// Whisper pads short audio, so its times can run past the real end.

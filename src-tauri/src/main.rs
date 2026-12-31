@@ -7,6 +7,7 @@ mod library;
 mod library_key;
 mod microphone;
 mod models;
+mod overlap;
 mod playback;
 mod private_files;
 mod recording;
@@ -30,6 +31,7 @@ use library::{Library, LibraryView};
 use library_key::KeyError;
 use microphone::SystemMicrophone;
 use models::{ModelError, ModelKind, ModelStore};
+use overlap::OverlapCheck;
 use playback::Playback;
 use recording::{Interruption, Recorder, StartError, Status};
 use saved_visits::{LibraryError, Listing, VisitDetails, VisitId};
@@ -346,13 +348,20 @@ fn start_transcription(
     models: State<'_, ModelStore>,
     visit_id: VisitId,
     language: SpokenLanguage,
+    check_overlap: bool,
 ) -> Result<(), TranscriptionError> {
     let data = model_data(&app)?;
     // A recording that starts after the check locks the library.
     let begin = || models.begin(|| recorder.is_active());
     library.transcribe(&visit_id, begin, |visit, task| {
         Job::start(visit, task, language, StayAwake::begin, move |task| {
-            Whisper::load(task, &data)
+            let whisper = Whisper::load(task, &data)?;
+            let overlap = if check_overlap {
+                OverlapCheck::load(task, &data)
+            } else {
+                OverlapCheck::Skipped
+            };
+            Ok((whisper, overlap))
         })
     })
 }

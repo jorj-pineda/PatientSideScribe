@@ -40,14 +40,29 @@ export type TranscriptionStatus =
   | { state: "done" }
   | { state: "failed"; error: TranscriptionError };
 
+export type OverlapInterval = { startMs: number; endMs: number };
+
+/** Matches `Overlap` in `src-tauri/src/overlap.rs`. Finding nothing proves nothing. */
+export type Overlap =
+  | { state: "skipped" | "unavailable" }
+  | { state: "completed"; intervals: OverlapInterval[] };
+
 /** Matches `SavedTranscript` in `src-tauri/src/transcript_file.rs`. */
 export type SavedTranscript =
   | { state: "none" }
-  | { state: "ready"; language: SpokenLanguage; entries: TranscriptEntry[] }
+  | {
+      state: "ready";
+      language: SpokenLanguage;
+      entries: TranscriptEntry[];
+      overlap: Overlap;
+    }
   | { state: "unreadable" };
 
-export const startTranscription = (visitId: string, language: SpokenLanguage) =>
-  invoke<void>("start_transcription", { visitId, language });
+export const startTranscription = (
+  visitId: string,
+  language: SpokenLanguage,
+  checkOverlap: boolean,
+) => invoke<void>("start_transcription", { visitId, language, checkOverlap });
 
 /** `null` if this visit has no transcription that is running or has just ended. */
 export const transcriptionStatus = (visitId: string) =>
