@@ -1,13 +1,17 @@
 # Checks setup on a computer that has neither WebView2 nor web access.
-# Removes WebView2 and blocks the web, so it runs only on a CI runner.
+# Removes WebView2 and blocks the web, so it runs only on a GitHub-hosted CI runner.
 param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Run this script only on a GitHub Actions runner.' }
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+  throw 'Run this script only on a GitHub-hosted Actions runner.'
+}
 
 function Get-WebView2Version {
   $client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
   foreach ($root in 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\Software') {
-    $version = (Get-ItemProperty -LiteralPath "$root\$client" -ErrorAction SilentlyContinue).pv
+    $path = "$root\$client"
+    if (-not (Test-Path -LiteralPath $path)) { continue }
+    $version = (Get-ItemProperty -LiteralPath $path -ErrorAction Stop).pv
     if ($version -and $version -ne '0.0.0.0') { return $version }
   }
 }
@@ -21,14 +25,27 @@ function Test-Web {
 
 Write-Output "System: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
 Write-Output "WebView2 on the runner: $(Get-WebView2Version)"
-$runtime = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'
-foreach ($remover in Get-ChildItem "$runtime\*\Installer\setup.exe" -ErrorAction SilentlyContinue) {
-  $removal = Start-Process $remover -ArgumentList '--uninstall --msedgewebview --system-level --force-uninstall' -Wait -PassThru
-  Write-Output "The WebView2 uninstaller exited with $($removal.ExitCode)."
+$runtimeDirs = @(
+  (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'),
+  (Join-Path $env:LOCALAPPDATA 'Microsoft\EdgeWebView\Application')
+)
+foreach ($runtime in $runtimeDirs) {
+  if (-not (Test-Path -LiteralPath $runtime)) { continue }
+  foreach ($remover in Get-ChildItem -Path "$runtime\*\Installer\setup.exe" -ErrorAction SilentlyContinue) {
+    $uninstallArgs = if ($runtime.StartsWith($env:LOCALAPPDATA, [StringComparison]::OrdinalIgnoreCase)) {
+      '--uninstall --msedgewebview --force-uninstall'
+    } else {
+      '--uninstall --msedgewebview --system-level --force-uninstall'
+    }
+    $removal = Start-Process $remover -ArgumentList $uninstallArgs -Wait -PassThru
+    Write-Output "The WebView2 uninstaller exited with $($removal.ExitCode)."
+  }
 }
 if (Get-WebView2Version) { throw 'WebView2 is still registered.' }
-if (Get-ChildItem "$runtime\*\msedgewebview2.exe" -ErrorAction SilentlyContinue) {
-  throw 'WebView2 files are still installed.'
+foreach ($runtime in $runtimeDirs) {
+  if ((Test-Path -LiteralPath $runtime) -and (Get-ChildItem -Path $runtime -Filter 'msedgewebview2.exe' -Recurse -ErrorAction Stop)) {
+    throw "WebView2 files are still installed under $runtime."
+  }
 }
 
 if (-not (Test-Web)) { throw 'The web was unreachable before the block, so the block would prove nothing.' }
@@ -41,18 +58,53 @@ if ($runnerPrograms.Count -eq 0) {
   throw 'Could not find the GitHub Actions runner processes to keep connected.'
 }
 
-$rule = 'Patient Side Scribe offline check'
-$profiles = Get-NetFirewallProfile
+$rulePrefix = "PatientSideScribe-OfflineCheck-$PID"
+$profiles = @(Get-NetFirewallProfile -ErrorAction Stop)
+$disabledAllowRules = @(
+  Get-NetFirewallRule -Direction Outbound -ErrorAction Stop |
+    Where-Object { "$($_.Action)" -eq 'Allow' -and "$($_.Enabled)" -eq 'True' } |
+    Select-Object -ExpandProperty Name
+)
+$createdRules = @()
 try {
-  # Block all outbound traffic by default while keeping only the GitHub Actions
-  # runner connected so CI does not cancel the job during offline setup.
+  # Disable all existing outbound allow rules and block outbound traffic by
+  # default, keeping only the GitHub Actions runner and DNS client allowed so
+  # CI stays connected while the installer and app have no web access.
+  $ruleIndex = 0
   foreach ($program in $runnerPrograms) {
-    New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Allow -Program $program -Protocol TCP -RemotePort 443 | Out-Null
+    $ruleIndex += 1
+    $name = "$rulePrefix-runner-$ruleIndex"
+    New-NetFirewallRule -Name $name -DisplayName $name -Direction Outbound -Action Allow -Program $program -Protocol TCP -RemotePort 443 -ErrorAction Stop | Out-Null
+    $createdRules += $name
   }
-  New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Allow -Service Dnscache -Protocol UDP -RemotePort 53 | Out-Null
-  Set-NetFirewallProfile -All -Enabled True -DefaultOutboundAction Block
+  $dnsRule = "$rulePrefix-dns"
+  New-NetFirewallRule -Name $dnsRule -DisplayName $dnsRule -Direction Outbound -Action Allow -Service Dnscache -Protocol UDP -RemotePort 53 -ErrorAction Stop | Out-Null
+  $createdRules += $dnsRule
+
+  if ($disabledAllowRules.Count -gt 0) {
+    Disable-NetFirewallRule -Name $disabledAllowRules -ErrorAction Stop
+  }
+  Set-NetFirewallProfile -All -Enabled True -DefaultOutboundAction Block -ErrorAction Stop
+
+  $unblockedProfiles = @(
+    Get-NetFirewallProfile -ErrorAction Stop |
+      Where-Object { "$($_.Enabled)" -ne 'True' -or "$($_.DefaultOutboundAction)" -ne 'Block' } |
+      Select-Object -ExpandProperty Name
+  )
+  if ($unblockedProfiles.Count -gt 0) {
+    throw "Firewall profiles are not blocking outbound traffic: $($unblockedProfiles -join ', ')"
+  }
+  $activeAllow = @(
+    Get-NetFirewallRule -Direction Outbound -ErrorAction Stop |
+      Where-Object { "$($_.Action)" -eq 'Allow' -and "$($_.Enabled)" -eq 'True' } |
+      Select-Object -ExpandProperty Name
+  )
+  $unexpectedAllow = @($activeAllow | Where-Object { $_ -notin $createdRules })
+  if ($unexpectedAllow.Count -gt 0) {
+    throw "Unexpected outbound allow rules are still active: $($unexpectedAllow -join ', ')"
+  }
   if (Test-Web) { throw 'The firewall did not block the web.' }
-  Write-Output 'WebView2 is gone and the web is blocked.'
+  Write-Output "WebView2 is gone and the web is blocked (disabled $($disabledAllowRules.Count) existing outbound allow rules)."
 
   & "$PSScriptRoot/check-installer.ps1" $Installer
 
@@ -61,8 +113,29 @@ try {
   if (-not $version) { throw 'Setup did not install WebView2.' }
   Write-Output "Setup installed WebView2 $version without the web."
 } finally {
+  $cleanupErrors = @()
   foreach ($fwProfile in $profiles) {
-    Set-NetFirewallProfile -Name $fwProfile.Name -Enabled $fwProfile.Enabled -DefaultOutboundAction $fwProfile.DefaultOutboundAction -ErrorAction SilentlyContinue
+    try {
+      Set-NetFirewallProfile -Name $fwProfile.Name -Enabled $fwProfile.Enabled -DefaultOutboundAction $fwProfile.DefaultOutboundAction -ErrorAction Stop
+    } catch {
+      $cleanupErrors += "Could not restore firewall profile $($fwProfile.Name): $_"
+    }
   }
-  Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue
+  if ($disabledAllowRules.Count -gt 0) {
+    try {
+      Enable-NetFirewallRule -Name $disabledAllowRules -ErrorAction Stop
+    } catch {
+      $cleanupErrors += "Could not re-enable outbound firewall rules: $_"
+    }
+  }
+  if ($createdRules.Count -gt 0) {
+    try {
+      Remove-NetFirewallRule -Name $createdRules -ErrorAction Stop
+    } catch {
+      $cleanupErrors += "Could not remove temporary firewall rules: $_"
+    }
+  }
+  if ($cleanupErrors.Count -gt 0) {
+    throw ($cleanupErrors -join "`n")
+  }
 }
