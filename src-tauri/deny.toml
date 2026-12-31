@@ -24,6 +24,7 @@ deny = [
     "minreq",
     "reqwest",
     "surf",
+    "tiny_http",
     "ureq",
     # TLS
     "boring",
@@ -47,7 +48,11 @@ deny = [
     "async-net",
     "async-std",
     "hickory-resolver",
+    "objc2-cf-network",
+    "objc2-network",
     "socket2",
+    "ssh2",
+    "zmq",
     # Tauri plugins that open connections or listen for them
     "tauri-plugin-http",
     "tauri-plugin-localhost",
