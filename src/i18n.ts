@@ -174,6 +174,12 @@ type ModelMessages = {
   successes: Record<Extract<ModelMessage, { kind: "success" }>["key"], string>;
 };
 
+/** What differs from `ModelMessages` for the optional model. */
+type OverlapModelMessages = Pick<ModelMessages, "heading" | "about"> & {
+  tasks: Pick<ModelMessages["tasks"], "importing">;
+  errors: Pick<ModelMessages["errors"], "wrongFile" | "diskFull">;
+};
+
 type TranscriptionMessages = {
   heading: string;
   about: string;
@@ -211,6 +217,7 @@ type Messages = {
   library: LibraryMessages;
   transcription: TranscriptionMessages;
   model: ModelMessages;
+  overlapModel: OverlapModelMessages;
 };
 
 export const messages: Record<Language, Messages> = {
@@ -560,6 +567,17 @@ export const messages: Record<Language, Messages> = {
       successes: {
         imported: "Model imported. It is complete and unchanged.",
         verified: "The model is complete and unchanged.",
+      },
+    },
+    overlapModel: {
+      heading: "Overlapping voices model (optional)",
+      about:
+        "With this model, the app can mark where voices may overlap, so you can listen to those moments. You can transcribe without it. Download model.onnx (6 MB), then import it here. The README links to the file. The app keeps its own copy.",
+      tasks: { importing: "Importing and checking the model…" },
+      errors: {
+        wrongFile:
+          "That is not the right file, or it is damaged. Choose the model.onnx file that the README links to. Nothing was changed.",
+        diskFull: "There is not enough free disk space. Free up some space, then try again.",
       },
     },
   },
@@ -924,6 +942,17 @@ export const messages: Record<Language, Messages> = {
       successes: {
         imported: "Modelo importado. Está completo y sin cambios.",
         verified: "El modelo está completo y sin cambios.",
+      },
+    },
+    overlapModel: {
+      heading: "Modelo para detectar voces simultáneas (opcional)",
+      about:
+        "Con este modelo, la aplicación puede marcar dónde puede haber varias voces a la vez, para que escuche esos momentos. Si no lo tiene, igual puede transcribir. Descargue model.onnx (6 MB) e impórtelo aquí. El enlace está en el archivo README. La aplicación guarda su propia copia.",
+      tasks: { importing: "Importando y comprobando el modelo…" },
+      errors: {
+        wrongFile:
+          "No es el archivo correcto o está dañado. Elija el archivo model.onnx del enlace en el README. No se modificó nada.",
+        diskFull: "No hay suficiente espacio en el disco. Libere espacio e inténtelo de nuevo.",
       },
     },
   },

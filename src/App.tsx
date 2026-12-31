@@ -25,13 +25,12 @@ function initialLanguage(): Language {
   return preferredLanguage(navigator.language);
 }
 
+const uncheckedModel: ModelSetup = { file: "checking", task: null, message: null };
+
 export function App() {
   const [language, setLanguage] = useState(initialLanguage);
-  const [model, setModel] = useState<ModelSetup>({
-    file: "checking",
-    task: null,
-    message: null,
-  });
+  const [model, setModel] = useState(uncheckedModel);
+  const [overlapModel, setOverlapModel] = useState(uncheckedModel);
   const [recording, setRecording] = useState<RecordingStatus>({ phase: "idle" });
   const active = isActive(recording);
   const library = useLibraryStatus(active);
@@ -102,7 +101,13 @@ export function App() {
               status={library.status}
               onChanged={library.refresh}
             />
-            <ModelPanel language={language} setup={model} onChange={setModel} />
+            <ModelPanel language={language} kind="speech" setup={model} onChange={setModel} />
+            <ModelPanel
+              language={language}
+              kind="overlap"
+              setup={overlapModel}
+              onChange={setOverlapModel}
+            />
           </>
         )}
       </main>

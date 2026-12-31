@@ -1,6 +1,6 @@
-//! The one Whisper model the app accepts, kept in the app's local data folder
-//! and away from visits. A file there proves nothing by itself, so every use
-//! goes through `Task::read_verified`.
+//! The one Whisper model and the one overlap detector the app accepts, kept in
+//! the app's local data folder and away from visits. A file there proves nothing
+//! by itself, so every use goes through `Task::read_verified`.
 
 use std::{
     fs::{self, File},
@@ -15,8 +15,10 @@ use sha2::{Digest, Sha256};
 
 use crate::private_files::{create_folders, entry_is, PathError};
 
-const CATALOG: &str = include_str!("../../models/whisper.json");
-const MODEL_ID: &str = "large-v3-turbo";
+const SPEECH_CATALOG: &str = include_str!("../../models/whisper.json");
+const SPEECH_ID: &str = "large-v3-turbo";
+const OVERLAP_CATALOG: &str = include_str!("../../models/overlap.json");
+const OVERLAP_ID: &str = "pyannote-segmentation-3.0";
 
 const FOLDER: &str = "models";
 const PARTIAL_PREFIX: &str = "import-";
@@ -24,6 +26,15 @@ const PARTIAL_SUFFIX: &str = ".part";
 
 const CHUNK_BYTES: usize = 1 << 20;
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelKind {
+    /// Turns speech into text.
+    Speech,
+    /// Finds voices that overlap. The app works without it.
+    Overlap,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,17 +121,39 @@ impl Spec {
         Ok(entry_is(&path, fs::Metadata::is_file)?.then_some(path))
     }
 
-    fn pinned() -> serde_json::Result<Self> {
+    fn pinned(catalog: &str, id: &str) -> serde_json::Result<Self> {
         #[derive(Deserialize)]
         struct Catalog {
             candidates: Vec<Spec>,
         }
-        let catalog: Catalog = serde_json::from_str(CATALOG)?;
+        let catalog: Catalog = serde_json::from_str(catalog)?;
         catalog
             .candidates
             .into_iter()
-            .find(|spec| spec.id == MODEL_ID)
+            .find(|spec| spec.id == id)
             .ok_or_else(|| serde_json::Error::custom("the pinned model is not in the catalog"))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Specs {
+    speech: Spec,
+    overlap: Spec,
+}
+
+impl Specs {
+    fn pinned() -> serde_json::Result<Self> {
+        Ok(Self {
+            speech: Spec::pinned(SPEECH_CATALOG, SPEECH_ID)?,
+            overlap: Spec::pinned(OVERLAP_CATALOG, OVERLAP_ID)?,
+        })
+    }
+
+    fn get(&self, kind: ModelKind) -> &Spec {
+        match kind {
+            ModelKind::Speech => &self.speech,
+            ModelKind::Overlap => &self.overlap,
+        }
     }
 }
 
@@ -164,27 +197,27 @@ impl Slot {
     }
 }
 
-/// Runs one task on the model at a time.
+/// Runs one task on the models at a time.
 pub struct ModelStore {
-    spec: Spec,
+    specs: Specs,
     slot: Arc<Slot>,
 }
 
 impl ModelStore {
     pub fn pinned() -> serde_json::Result<Self> {
-        Spec::pinned().map(Self::new)
+        Specs::pinned().map(Self::new)
     }
 
-    fn new(spec: Spec) -> Self {
+    fn new(specs: Specs) -> Self {
         Self {
-            spec,
+            specs,
             slot: Arc::default(),
         }
     }
 
     /// Says nothing about the contents. Use `Task::read_verified` for that.
-    pub fn is_present(&self, data: &Path) -> Result<bool, ModelError> {
-        Ok(self.spec.find(data)?.is_some())
+    pub fn is_present(&self, kind: ModelKind, data: &Path) -> Result<bool, ModelError> {
+        Ok(self.specs.get(kind).find(data)?.is_some())
     }
 
     /// A recording that starts after the `is_recording` check calls
@@ -199,7 +232,7 @@ impl ModelStore {
             *running = Some(stop.clone());
         }
         let task = Task {
-            spec: self.spec.clone(),
+            specs: self.specs.clone(),
             stop,
             slot: self.slot.clone(),
         };
@@ -228,10 +261,10 @@ impl ModelStore {
     }
 }
 
-/// The only access to the model. No other task can replace the file until this
-/// is dropped, so keep it for as long as the file is in use.
+/// The only access to the models. No other task can replace a file until this
+/// is dropped, so keep it for as long as a file is in use.
 pub struct Task {
-    spec: Spec,
+    specs: Specs,
     stop: Arc<Stop>,
     slot: Arc<Slot>,
 }
@@ -246,15 +279,23 @@ impl Drop for Task {
 impl Task {
     /// Shows the system file picker. The path never passes through the webview.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    pub async fn pick(&self, window: &tauri::WebviewWindow) -> Result<PathBuf, ModelError> {
+    pub async fn pick(
+        &self,
+        kind: ModelKind,
+        window: &tauri::WebviewWindow,
+    ) -> Result<PathBuf, ModelError> {
         let (sender, mut receiver) = tauri::async_runtime::channel(1);
         let parent = window.clone();
-        let filter = self.spec.file.clone();
+        let filter = self.specs.get(kind).file.clone();
+        let extension = match kind {
+            ModelKind::Speech => "bin",
+            ModelKind::Overlap => "onnx",
+        };
         window
             .run_on_main_thread(move || {
                 let choice = rfd::AsyncFileDialog::new()
                     .set_parent(&parent)
-                    .add_filter(filter, &["bin"])
+                    .add_filter(filter, &[extension])
                     .pick_file();
                 let _ = sender.try_send(choice);
             })
@@ -265,13 +306,17 @@ impl Task {
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    pub async fn pick(&self, _: &tauri::WebviewWindow) -> Result<PathBuf, ModelError> {
+    pub async fn pick(
+        &self,
+        _: ModelKind,
+        _: &tauri::WebviewWindow,
+    ) -> Result<PathBuf, ModelError> {
         Err(ModelError::PickerFailed)
     }
 
     /// Copies `source` into place if it is the pinned model. Until the copy is
     /// complete and checked, any installed model stays as it was.
-    pub fn import(&self, data: &Path, source: &Path) -> Result<(), ModelError> {
+    pub fn import(&self, kind: ModelKind, data: &Path, source: &Path) -> Result<(), ModelError> {
         self.keep_going()?;
         // Checked before opening, because opening a pipe would wait for a writer.
         match entry_is(source, fs::Metadata::is_file) {
@@ -282,23 +327,30 @@ impl Task {
         let unreadable = |_| ModelError::SourceUnreadable;
         let file = File::open(source).map_err(unreadable)?;
         let bytes = file.metadata().map_err(unreadable)?.len();
-        if bytes < self.spec.bytes {
+        let expected = self.specs.get(kind).bytes;
+        if bytes < expected {
             return Err(ModelError::Incomplete);
         }
-        if bytes > self.spec.bytes {
+        if bytes > expected {
             return Err(ModelError::WrongFile);
         }
         let folder = data.join(FOLDER);
         if entry_is(&folder, fs::Metadata::is_dir)? {
             remove_abandoned_imports(&folder, source);
         }
-        self.install(data, file)
+        self.install(kind, data, file)
     }
 
-    fn install(&self, data: &Path, mut source: impl Read) -> Result<(), ModelError> {
+    fn install(
+        &self,
+        kind: ModelKind,
+        data: &Path,
+        mut source: impl Read,
+    ) -> Result<(), ModelError> {
+        let spec = self.specs.get(kind);
         fs::create_dir_all(data)?;
         let folder = create_folders(data, &[FOLDER])?;
-        let model = folder.join(&self.spec.file);
+        let model = folder.join(&spec.file);
         entry_is(&model, fs::Metadata::is_file)?;
 
         let mut partial = tempfile::Builder::new()
@@ -309,6 +361,7 @@ impl Task {
         // That would fail this import but could not install a bad file.
         let _ = partial.as_file().try_lock();
         match self.copy(
+            spec,
             &mut source,
             partial.as_file_mut(),
             ModelError::SourceUnreadable,
@@ -329,22 +382,29 @@ impl Task {
     /// Copies the installed model to `to` and checks those same bytes. Until this
     /// succeeds, nothing in `to` can be trusted. Once it does, a later change to
     /// the file no longer matters.
-    pub fn read_verified(&self, data: &Path, to: &mut impl Write) -> Result<(), ModelError> {
-        let path = self.spec.find(data)?.ok_or(ModelError::NotInstalled)?;
-        match self.copy(&mut File::open(path)?, to, ModelError::Storage)? {
+    pub fn read_verified(
+        &self,
+        kind: ModelKind,
+        data: &Path,
+        to: &mut impl Write,
+    ) -> Result<(), ModelError> {
+        let spec = self.specs.get(kind);
+        let path = spec.find(data)?.ok_or(ModelError::NotInstalled)?;
+        match self.copy(spec, &mut File::open(path)?, to, ModelError::Storage)? {
             Contents::Pinned => Ok(()),
             Contents::TooShort | Contents::Different => Err(ModelError::Changed),
         }
     }
 
-    pub fn model_bytes(&self) -> u64 {
-        self.spec.bytes
+    pub fn model_bytes(&self, kind: ModelKind) -> u64 {
+        self.specs.get(kind).bytes
     }
 
-    pub fn model(&self) -> ModelIdentity {
+    pub fn model(&self, kind: ModelKind) -> ModelIdentity {
+        let spec = self.specs.get(kind);
         ModelIdentity {
-            id: self.spec.id.clone(),
-            sha256: self.spec.sha256,
+            id: spec.id.clone(),
+            sha256: spec.sha256,
         }
     }
 
@@ -355,6 +415,7 @@ impl Task {
     /// Stops as soon as the input is longer than the pinned model.
     fn copy(
         &self,
+        spec: &Spec,
         from: &mut impl Read,
         to: &mut impl Write,
         unreadable: ModelError,
@@ -371,15 +432,15 @@ impl Task {
                 Err(_) => return Err(unreadable),
             };
             total += length as u64;
-            if total > self.spec.bytes {
+            if total > spec.bytes {
                 return Ok(Contents::Different);
             }
             hash.update(&buffer[..length]);
             to.write_all(&buffer[..length])?;
         }
-        Ok(if total < self.spec.bytes {
+        Ok(if total < spec.bytes {
             Contents::TooShort
-        } else if hash.finalize()[..] == self.spec.sha256 {
+        } else if hash.finalize()[..] == spec.sha256 {
             Contents::Pinned
         } else {
             Contents::Different
@@ -421,6 +482,9 @@ mod tests {
     use std::{collections::BTreeMap, time::SystemTime};
     use tempfile::{tempdir, TempDir};
 
+    const OVERLAP_FILE: &str = "overlap.onnx";
+    const OVERLAP_MODEL: &[u8] = b"synthetic overlap model";
+
     /// Longer than one chunk, so a task can stop partway.
     fn model_bytes() -> Vec<u8> {
         (0..CHUNK_BYTES * 2 + 7).map(|i| (i % 251) as u8).collect()
@@ -440,11 +504,19 @@ mod tests {
             fs::write(visit.join("visit.age"), "synthetic visit").unwrap();
             Self {
                 home,
-                store: ModelStore::new(Spec {
-                    id: "synthetic".into(),
-                    file: "ggml-large-v3-turbo.bin".into(),
-                    bytes: model.len() as u64,
-                    sha256: Sha256::digest(&model).into(),
+                store: ModelStore::new(Specs {
+                    speech: Spec {
+                        id: "synthetic".into(),
+                        file: "ggml-large-v3-turbo.bin".into(),
+                        bytes: model.len() as u64,
+                        sha256: Sha256::digest(&model).into(),
+                    },
+                    overlap: Spec {
+                        id: "synthetic overlap".into(),
+                        file: OVERLAP_FILE.into(),
+                        bytes: OVERLAP_MODEL.len() as u64,
+                        sha256: Sha256::digest(OVERLAP_MODEL).into(),
+                    },
                 }),
             }
         }
@@ -468,11 +540,12 @@ mod tests {
         }
 
         fn import(&self, source: &Path) -> Result<(), ModelError> {
-            self.begin().import(&self.data(), source)
+            self.begin().import(ModelKind::Speech, &self.data(), source)
         }
 
         fn verify(&self) -> Result<(), ModelError> {
-            self.begin().read_verified(&self.data(), &mut io::sink())
+            self.begin()
+                .read_verified(ModelKind::Speech, &self.data(), &mut io::sink())
         }
 
         /// Puts a file in place without the import checks.
@@ -500,8 +573,16 @@ mod tests {
     }
 
     #[test]
-    fn pins_only_the_turbo_model() {
-        let spec = Spec::pinned().unwrap();
+    fn pins_one_model_of_each_kind() {
+        let Specs {
+            speech: spec,
+            overlap,
+        } = Specs::pinned().unwrap();
+        assert_eq!(overlap.id, "pyannote-segmentation-3.0");
+        assert_eq!(overlap.bytes, 5_992_913);
+        assert_eq!(overlap.sha256[..4], [0x22, 0x0a, 0xd6, 0x7c]);
+        assert_eq!(overlap.sha256[28..], [0x93, 0x8e, 0x10, 0x79]);
+        assert_eq!(overlap.file, "pyannote-segmentation-3.0.onnx");
         assert_eq!(spec.id, "large-v3-turbo");
         assert_eq!(spec.bytes, 1_624_555_275);
         assert_eq!(spec.sha256[..4], [0x1f, 0xc7, 0x0f, 0x77]);
@@ -514,13 +595,43 @@ mod tests {
         let fixture = Fixture::new();
         let source = fixture.source(&model_bytes());
         let mut expected = fixture.files();
-        assert_eq!(fixture.store.is_present(&fixture.data()), Ok(false));
+        assert_eq!(
+            fixture.store.is_present(ModelKind::Speech, &fixture.data()),
+            Ok(false)
+        );
 
         assert_eq!(fixture.import(&source), Ok(()));
 
         expected.insert(fixture.model(), model_bytes());
         assert!(fixture.files() == expected);
-        assert_eq!(fixture.store.is_present(&fixture.data()), Ok(true));
+        assert_eq!(
+            fixture.store.is_present(ModelKind::Speech, &fixture.data()),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn neither_model_is_accepted_or_replaced_as_the_other() {
+        let fixture = Fixture::new();
+        fixture.place(&model_bytes());
+        let (task, data) = (fixture.begin(), fixture.data());
+        let overlap = |source: &[u8]| {
+            let source = fixture.source(source);
+            task.import(ModelKind::Overlap, &data, &source)
+        };
+        let verify = |kind| task.read_verified(kind, &data, &mut io::sink());
+
+        assert_eq!(overlap(&model_bytes()), Err(ModelError::WrongFile));
+        assert_eq!(verify(ModelKind::Overlap), Err(ModelError::NotInstalled));
+        assert_eq!(overlap(OVERLAP_MODEL), Ok(()));
+        assert_eq!(verify(ModelKind::Overlap), Ok(()));
+        assert_eq!(verify(ModelKind::Speech), Ok(()));
+
+        let mut changed = OVERLAP_MODEL.to_vec();
+        changed[0] ^= 1;
+        fs::write(data.join(FOLDER).join(OVERLAP_FILE), changed).unwrap();
+        assert_eq!(verify(ModelKind::Overlap), Err(ModelError::Changed));
+        assert_eq!(verify(ModelKind::Speech), Ok(()));
     }
 
     #[test]
@@ -529,7 +640,8 @@ mod tests {
         fixture.place(&model_bytes());
         let mut read = Vec::new();
         let task = fixture.begin();
-        task.read_verified(&fixture.data(), &mut read).unwrap();
+        task.read_verified(ModelKind::Speech, &fixture.data(), &mut read)
+            .unwrap();
         assert!(read == model_bytes());
     }
 
@@ -566,7 +678,9 @@ mod tests {
         ] {
             let fixture = Fixture::new();
             let before = fixture.files();
-            let result = fixture.begin().install(&fixture.data(), bytes);
+            let result = fixture
+                .begin()
+                .install(ModelKind::Speech, &fixture.data(), bytes);
             assert_eq!(result, Err(error));
             assert!(fixture.files() == before);
         }
@@ -613,7 +727,10 @@ mod tests {
         let longer = [model_bytes(), vec![0]].concat();
         for changed in [&flipped, &longer[..], &model_bytes()[..9], &[]] {
             fixture.place(changed);
-            assert_eq!(fixture.store.is_present(&fixture.data()), Ok(true));
+            assert_eq!(
+                fixture.store.is_present(ModelKind::Speech, &fixture.data()),
+                Ok(true)
+            );
             assert_eq!(fixture.verify(), Err(ModelError::Changed));
         }
 
@@ -669,7 +786,10 @@ mod tests {
                 reason,
             };
             let task = fixture.begin();
-            assert_eq!(task.install(&fixture.data(), source), Err(reason));
+            assert_eq!(
+                task.install(ModelKind::Speech, &fixture.data(), source),
+                Err(reason)
+            );
             assert!(fixture.files() == before);
             drop(task);
 
@@ -684,7 +804,7 @@ mod tests {
         fixture.place(&model_bytes());
         let task = fixture.begin();
         fixture.store.interrupt(ModelError::Canceled);
-        let result = task.read_verified(&fixture.data(), &mut io::sink());
+        let result = task.read_verified(ModelKind::Speech, &fixture.data(), &mut io::sink());
         assert_eq!(result, Err(ModelError::Canceled));
     }
 
@@ -702,7 +822,9 @@ mod tests {
         let fixture = Fixture::new();
         fixture.place(b"earlier model");
         let before = fixture.files();
-        let result = fixture.begin().install(&fixture.data(), Failing(false));
+        let result = fixture
+            .begin()
+            .install(ModelKind::Speech, &fixture.data(), Failing(false));
         assert_eq!(result, Err(ModelError::SourceUnreadable));
         assert!(fixture.files() == before);
     }
@@ -754,7 +876,13 @@ mod tests {
         let refused = Err(ModelError::UnsafeLocation);
         assert_eq!(fixture.import(&source), refused);
         assert_eq!(fixture.verify(), refused);
-        assert_eq!(fixture.store.is_present(&fixture.data()).map(drop), refused);
+        assert_eq!(
+            fixture
+                .store
+                .is_present(ModelKind::Speech, &fixture.data())
+                .map(drop),
+            refused
+        );
     }
 
     #[cfg(unix)]
@@ -797,12 +925,13 @@ mod tests {
         let store = ModelStore::pinned().unwrap();
 
         let task = store.begin(|| false).unwrap();
-        task.import(data.path(), &source).unwrap();
-        let recheck = || task.read_verified(data.path(), &mut io::sink());
+        task.import(ModelKind::Speech, data.path(), &source)
+            .unwrap();
+        let recheck = || task.read_verified(ModelKind::Speech, data.path(), &mut io::sink());
         assert_eq!(recheck(), Ok(()));
         assert_eq!(fs::read_dir(data.path().join(FOLDER)).unwrap().count(), 1);
 
-        let installed = data.path().join(FOLDER).join(&store.spec.file);
+        let installed = data.path().join(FOLDER).join(&store.specs.speech.file);
         let mut changed = fs::OpenOptions::new().write(true).open(installed).unwrap();
         io::Seek::seek(&mut changed, io::SeekFrom::Start(800_000_000)).unwrap();
         changed.write_all(b"changed").unwrap();

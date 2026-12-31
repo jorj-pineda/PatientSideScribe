@@ -18,7 +18,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    models::{ModelError, Stopper, Task},
+    models::{ModelError, ModelKind, Stopper, Task},
     saved_visits::UnlockedVisit,
     speech_audio::{Part, SpeechAudio, SpeechError, SPEECH_RATE},
     transcript_file::Transcript,
@@ -225,7 +225,7 @@ impl Job {
             let saved = result.and_then(|entries| {
                 task.keep_going()?;
                 let transcript = Transcript {
-                    model: task.model(),
+                    model: task.model(ModelKind::Speech),
                     language,
                     entries,
                 };

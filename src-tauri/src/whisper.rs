@@ -9,7 +9,7 @@ use whisper_rs::{
 };
 
 use crate::{
-    models::{Stopper, Task},
+    models::{ModelKind, Stopper, Task},
     speech_audio::SPEECH_RATE,
     transcription::{Heard, Recognizer, SpokenLanguage, TranscriptionError},
 };
@@ -37,11 +37,11 @@ impl Whisper {
         // Without a logging feature in whisper-rs, this discards every message.
         whisper_rs::install_logging_hooks();
         let mut model = Vec::new();
-        usize::try_from(task.model_bytes())
+        usize::try_from(task.model_bytes(ModelKind::Speech))
             .ok()
             .and_then(|bytes| model.try_reserve_exact(bytes).ok())
             .ok_or(TranscriptionError::OutOfMemory)?;
-        task.read_verified(data, &mut model)?;
+        task.read_verified(ModelKind::Speech, data, &mut model)?;
         let settings = WhisperContextParameters {
             use_gpu: false,
             ..WhisperContextParameters::default()

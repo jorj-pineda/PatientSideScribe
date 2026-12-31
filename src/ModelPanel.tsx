@@ -1,6 +1,13 @@
 import { type Dispatch, type SetStateAction, useEffect, useId, useRef } from "react";
 import { type Language, messages, type ModelMessage, type ModelTask } from "./i18n";
-import { cancelModelTask, hasModel, importModel, toModelError, verifyModel } from "./model";
+import {
+  cancelModelTask,
+  hasModel,
+  importModel,
+  type ModelKind,
+  toModelError,
+  verifyModel,
+} from "./model";
 
 export type ModelSetup = {
   /** "present" means a file is there. Only a check can tell if it is right. */
@@ -9,17 +16,30 @@ export type ModelSetup = {
   message: ModelMessage | null;
 };
 
+function modelText(language: Language, kind: ModelKind) {
+  const { model, overlapModel } = messages[language];
+  if (kind === "speech") return model;
+  return {
+    ...model,
+    ...overlapModel,
+    tasks: { ...model.tasks, ...overlapModel.tasks },
+    errors: { ...model.errors, ...overlapModel.errors },
+  };
+}
+
 /** The app keeps `setup`, because a recording hides this panel mid-task. */
 export function ModelPanel({
   language,
+  kind,
   setup,
   onChange,
 }: {
   language: Language;
+  kind: ModelKind;
   setup: ModelSetup;
   onChange: Dispatch<SetStateAction<ModelSetup>>;
 }) {
-  const text = messages[language].model;
+  const text = modelText(language, kind);
   const { file, task, message } = setup;
   const panelRef = useRef<HTMLElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -40,7 +60,7 @@ export function ModelPanel({
 
   async function look() {
     try {
-      const file = (await hasModel()) ? "present" : "missing";
+      const file = (await hasModel(kind)) ? "present" : "missing";
       onChange((current) => ({ ...current, file }));
     } catch (error) {
       const message: ModelMessage = { kind: "error", key: toModelError(error) };
@@ -55,12 +75,12 @@ export function ModelPanel({
 
   async function run(
     task: ModelTask,
-    work: () => Promise<void>,
+    work: (kind: ModelKind) => Promise<void>,
     success: Extract<ModelMessage, { kind: "success" }>["key"],
   ) {
     onChange((current) => ({ ...current, task, message: null }));
     try {
-      await work();
+      await work(kind);
       onChange({ file: "present", task: null, message: { kind: "success", key: success } });
     } catch (failure) {
       const key = toModelError(failure);

@@ -29,7 +29,7 @@ use consent::{AttemptId, Confirmation, ConsentPrompt};
 use library::{Library, LibraryView};
 use library_key::KeyError;
 use microphone::SystemMicrophone;
-use models::{ModelError, ModelStore};
+use models::{ModelError, ModelKind, ModelStore};
 use playback::Playback;
 use recording::{Interruption, Recorder, StartError, Status};
 use saved_visits::{LibraryError, Listing, VisitDetails, VisitId};
@@ -383,8 +383,12 @@ fn saved_transcript(
 
 /// Reports only whether a file is there. It can still fail `verify_model`.
 #[tauri::command(async)]
-fn has_model(app: AppHandle, models: State<'_, ModelStore>) -> Result<bool, ModelError> {
-    models.is_present(&model_data(&app)?)
+fn has_model(
+    app: AppHandle,
+    models: State<'_, ModelStore>,
+    kind: ModelKind,
+) -> Result<bool, ModelError> {
+    models.is_present(kind, &model_data(&app)?)
 }
 
 #[tauri::command]
@@ -392,11 +396,12 @@ async fn import_model(
     window: WebviewWindow,
     recorder: State<'_, Recorder>,
     models: State<'_, ModelStore>,
+    kind: ModelKind,
 ) -> Result<(), ModelError> {
     let data = model_data(&window)?;
     let task = models.begin(|| recorder.is_active())?;
-    let source = task.pick(&window).await?;
-    tauri::async_runtime::spawn_blocking(move || task.import(&data, &source))
+    let source = task.pick(kind, &window).await?;
+    tauri::async_runtime::spawn_blocking(move || task.import(kind, &data, &source))
         .await
         .map_err(|_| ModelError::Storage)?
 }
@@ -406,10 +411,11 @@ async fn verify_model(
     app: AppHandle,
     recorder: State<'_, Recorder>,
     models: State<'_, ModelStore>,
+    kind: ModelKind,
 ) -> Result<(), ModelError> {
     let data = model_data(&app)?;
     let task = models.begin(|| recorder.is_active())?;
-    tauri::async_runtime::spawn_blocking(move || task.read_verified(&data, &mut io::sink()))
+    tauri::async_runtime::spawn_blocking(move || task.read_verified(kind, &data, &mut io::sink()))
         .await
         .map_err(|_| ModelError::Storage)?
 }

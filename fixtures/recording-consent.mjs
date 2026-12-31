@@ -11,7 +11,7 @@ const cases = [
     declined: "You chose not to record. Nothing was recorded or saved.",
     start: "Start recording",
     starting: "Starting…",
-    panels: ["Record a visit", "Your recordings", "Transcription model"],
+    panels: ["Record a visit", "Your recordings", "Transcription model", "Overlapping voices model (optional)"],
   },
   {
     language: "Español",
@@ -23,7 +23,7 @@ const cases = [
     declined: "Eligió no grabar. No se grabó ni se guardó nada.",
     start: "Iniciar grabación",
     starting: "Iniciando…",
-    panels: ["Grabar una consulta", "Sus grabaciones", "Modelo de transcripción"],
+    panels: ["Grabar una consulta", "Sus grabaciones", "Modelo de transcripción", "Modelo para detectar voces simultáneas (opcional)"],
   },
 ];
 

@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import catalog from "./whisper.json" with { type: "json" };
+import overlap from "./overlap.json" with { type: "json" };
+import whisper from "./whisper.json" with { type: "json" };
+
+const catalogs = [whisper, overlap];
 
 async function verify(model, path) {
   const file = await stat(path);
@@ -13,9 +16,10 @@ async function verify(model, path) {
 }
 
 const [id, path] = process.argv.slice(2);
-const model = catalog.candidates.find(candidate => candidate.id === id);
+const catalog = catalogs.find(({ candidates }) => candidates.some(model => model.id === id));
+const model = catalog?.candidates.find(candidate => candidate.id === id);
 if (!model || !path || process.argv.length !== 4) {
-  const ids = catalog.candidates.map(candidate => candidate.id).join("|");
+  const ids = catalogs.flatMap(({ candidates }) => candidates.map(model => model.id)).join("|");
   console.error(`Usage: node models/verify.mjs <${ids}> <local-file>`);
   process.exitCode = 2;
 } else {
