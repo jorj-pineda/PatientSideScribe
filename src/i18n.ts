@@ -174,6 +174,12 @@ type ModelMessages = {
   successes: Record<Extract<ModelMessage, { kind: "success" }>["key"], string>;
 };
 
+/** What differs from `ModelMessages` for the optional model. */
+type OverlapModelMessages = Pick<ModelMessages, "heading" | "about"> & {
+  tasks: Pick<ModelMessages["tasks"], "importing">;
+  errors: Pick<ModelMessages["errors"], "wrongFile" | "diskFull">;
+};
+
 type TranscriptionMessages = {
   heading: string;
   about: string;
@@ -201,6 +207,18 @@ type TranscriptionMessages = {
   gap: (from: string, until: string) => string;
   playHint: string;
   playLine: (time: string) => string;
+  overlap: {
+    check: string;
+    about: string;
+    needsModel: string;
+    warning: string;
+    review: (time: string) => string;
+    /** What a saved transcript says about the check. Never call it safe. */
+    skipped: string;
+    unavailable: string;
+    marked: string;
+    unmarked: string;
+  };
   errors: Record<TranscriptionError, string>;
 };
 
@@ -211,6 +229,7 @@ type Messages = {
   library: LibraryMessages;
   transcription: TranscriptionMessages;
   model: ModelMessages;
+  overlapModel: OverlapModelMessages;
 };
 
 export const messages: Record<Language, Messages> = {
@@ -499,6 +518,21 @@ export const messages: Record<Language, Messages> = {
         `The audio from ${from} to ${until} is missing or damaged, so it has no transcript.`,
       playHint: "Select a line to play the recording from there.",
       playLine: (time) => `Play ${time}`,
+      overlap: {
+        check: "Check for overlapping voices",
+        about: "Optional. Marks moments to listen to again. It does not change the text.",
+        needsModel:
+          "Optional. To use it, import the model under “Overlapping voices model (optional)” first.",
+        warning: "Voices may overlap",
+        review: (time) => `Review from ${time}`,
+        skipped: "This transcript was not checked for overlapping voices.",
+        unavailable:
+          "The app could not check for overlapping voices. Your transcript was saved. Verify the optional model and transcribe again.",
+        marked:
+          "The check for overlapping voices can miss voices or mark background noise. Unmarked lines can also contain errors.",
+        unmarked:
+          "The check for overlapping voices marked nothing. It can miss voices, and unmarked lines can also contain errors.",
+      },
       errors: {
         locked:
           "Transcription stopped because the recording was locked. The recording was not changed. To try again, open it and transcribe it.",
@@ -560,6 +594,17 @@ export const messages: Record<Language, Messages> = {
       successes: {
         imported: "Model imported. It is complete and unchanged.",
         verified: "The model is complete and unchanged.",
+      },
+    },
+    overlapModel: {
+      heading: "Overlapping voices model (optional)",
+      about:
+        "Marks passages where people may be speaking at the same time. Download model.onnx (6 MB) from the README link and import it here. The app keeps a copy.",
+      tasks: { importing: "Importing and checking the model…" },
+      errors: {
+        wrongFile:
+          "That is not the right file, or it is damaged. Choose the model.onnx file that the README links to. Nothing was changed.",
+        diskFull: "There is not enough free disk space. Free up some space, then try again.",
       },
     },
   },
@@ -861,6 +906,21 @@ export const messages: Record<Language, Messages> = {
         `El audio de ${from} a ${until} falta o está dañado, así que no tiene transcripción.`,
       playHint: "Elija una línea para reproducir la grabación desde ahí.",
       playLine: (time) => `Reproducir ${time}`,
+      overlap: {
+        check: "Detectar voces simultáneas",
+        about: "Opcional. Marca los momentos que conviene volver a escuchar. No cambia el texto.",
+        needsModel:
+          "Opcional. Para usarlo, primero importe el modelo en «Modelo para detectar voces simultáneas (opcional)».",
+        warning: "Puede que se escuchen varias voces a la vez",
+        review: (time) => `Escuchar desde ${time}`,
+        skipped: "En esta transcripción no se buscaron voces simultáneas.",
+        unavailable:
+          "No se pudieron buscar voces simultáneas. Se guardó la transcripción. Verifique el modelo opcional y vuelva a transcribir.",
+        marked:
+          "El detector puede pasar por alto voces simultáneas o marcar ruido de fondo. Las líneas sin marca también pueden tener errores.",
+        unmarked:
+          "El detector no marcó voces simultáneas. Puede pasarlas por alto, y las líneas sin marca también pueden tener errores.",
+      },
       errors: {
         locked:
           "La transcripción se detuvo porque la grabación se bloqueó. La grabación no cambió. Para intentarlo de nuevo, ábrala y transcríbala.",
@@ -924,6 +984,17 @@ export const messages: Record<Language, Messages> = {
       successes: {
         imported: "Modelo importado. Está completo y sin cambios.",
         verified: "El modelo está completo y sin cambios.",
+      },
+    },
+    overlapModel: {
+      heading: "Modelo para detectar voces simultáneas (opcional)",
+      about:
+        "Marca los momentos en que se pueden escuchar varias voces a la vez. Descargue model.onnx (6 MB) desde el enlace del README e impórtelo aquí. La aplicación guarda una copia.",
+      tasks: { importing: "Importando y comprobando el modelo…" },
+      errors: {
+        wrongFile:
+          "No es el archivo correcto o está dañado. Elija el archivo model.onnx del enlace en el README. No se modificó nada.",
+        diskFull: "No hay suficiente espacio en el disco. Libere espacio e inténtelo de nuevo.",
       },
     },
   },

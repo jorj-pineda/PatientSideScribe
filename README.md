@@ -32,7 +32,9 @@ on this device when local storage is available.
 The Rust build also compiles whisper.cpp, so install [CMake](https://cmake.org/download/).
 On Windows, install [LLVM](https://github.com/llvm/llvm-project/releases) too.
 If the build cannot find `libclang`, set `LIBCLANG_PATH` to LLVM's `bin` folder.
-The app uses whisper.cpp to transcribe.
+The app uses whisper.cpp to transcribe. The optional check for overlapping voices uses
+[tract](https://github.com/sonos/tract) (MIT or Apache-2.0). Cargo builds tract into the
+app, so there is nothing else to install.
 
 To check library setup, playback, consent, model setup, and transcription in a browser, install the headless Chromium browser with
 `npx playwright install chromium --only-shell` after `npm ci`.
@@ -53,6 +55,9 @@ Both use `GGML_NATIVE=OFF`. We do not test Intel Macs or Windows on Arm.
 We have timed transcription only with short synthetic clips on [one Mac](models/README.md#test-transcription).
 The Windows build may be slow because whisper.cpp keeps much of its faster x64 code
 for AVX and newer.
+
+These flags apply to whisper.cpp only. tract looks for newer processor features when it runs
+and does not need them.
 
 Run Cargo inside this repository so it reads the file. After changing a flag, run
 `cargo clean --manifest-path src-tauri/Cargo.toml -p whisper-rs-sys`.
@@ -287,7 +292,7 @@ you move it. Copies made by backup software stay after you delete a recording.
 
 ## Add the transcription model
 
-The app needs Whisper Large-v3 Turbo to transcribe. It accepts no other model.
+The app needs Whisper Large-v3 Turbo to transcribe. It accepts no other transcription model.
 
 1. Download [ggml-large-v3-turbo.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin) (1.6 GB)
    in your browser. The app never downloads it. After this step you can work offline.
@@ -312,6 +317,20 @@ To remove the model, quit the app and delete that folder. This does not affect r
 Backup software may copy the model. If the app crashes during an import,
 a file named `import-….part` can stay there until the next import.
 
+### Add the overlapping voices model (optional)
+
+With this 6 MB model, the app can mark moments where voices may overlap. You can transcribe
+without it.
+
+1. Download [model.onnx](https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx)
+   in your browser.
+2. Under **Overlapping voices model (optional)**, select **Import model…** and choose the file.
+
+The app compares it with [its pinned catalog](models/overlap.json), checks it again before each
+use, and keeps its copy in the same folder as the transcription model. The model is pyannote
+segmentation 3.0, Copyright (c) 2022 CNRS, under the
+[MIT license](https://huggingface.co/pyannote/segmentation-3.0/blob/main/LICENSE).
+
 ## Transcribe a recording
 
 1. Unlock the library under **Your recordings** and open the recording.
@@ -330,13 +349,33 @@ Select a line to play the recording from there. You can use the mouse, or the Ta
 Enter keys. Gaps cannot be selected. If the audio for a line has since been lost, playback
 stops there and says so.
 
+### Check for overlapping voices
+
+Whisper can lose or mix up words when people talk at the same time. If you added the optional
+model, select **Check for overlapping voices** before you transcribe. It is off each time you
+open a recording. The check runs on your computer and never changes the text.
+
+A warning appears beside each line where voices may overlap. **Review from…** plays that moment
+from one second earlier, or from the end of missing audio if that is closer. If the model wrote
+no line for that moment, the warning stands between the lines. If there is no audio
+left there, it has no button.
+
+**A line without a warning can still be wrong.** The check can miss voices and can mark background
+noise. It does not mark overlaps shorter than about 0.2 seconds, say who spoke, or
+recover lost words. We have run it only on short synthetic clips and have not measured its accuracy on
+real visits.
+
+The transcript says whether the check was skipped, could not run, or marked nothing. If the check fails,
+the app still saves the transcript.
+
 ### Saved transcripts
 
 When transcription finishes, the app encrypts the transcript with the recording's own key and
 saves it as `transcript.age` in the recording's folder. It never writes the text to a file
 unencrypted. The file holds a format version, the visit ID, the model and its SHA-256, the
-language you chose, and the lines and gaps with their times. The format can still change
-before version 0.1.
+language you chose, and the lines and gaps with their times. It also records whether the app checked
+for overlapping voices, with which model, and the times it marked. Transcripts from before this check
+still open and count as not checked. The format can still change before version 0.1.
 
 The transcript opens with the recording and disappears when you close it or the library locks. You do not
 need the model to read it. **Transcribe again** replaces it only when the new transcript is

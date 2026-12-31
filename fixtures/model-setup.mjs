@@ -26,6 +26,8 @@ const cases = [
     unsafeLocation: "The app found a link or an unexpected item",
     stoppedByRecording: "Recording comes first",
     otherField: "Library passphrase",
+    overlapRegion: "Overlapping voices model (optional)",
+    overlapWrongFile: "Choose the model.onnx file",
   },
   {
     language: "Español",
@@ -52,6 +54,8 @@ const cases = [
     unsafeLocation: "Hay un enlace o un elemento inesperado",
     stoppedByRecording: "La grabación tiene prioridad",
     otherField: "Frase de contraseña de la biblioteca",
+    overlapRegion: "Modelo para detectar voces simultáneas (opcional)",
+    overlapWrongFile: "Elija el archivo model.onnx",
   },
 ];
 
@@ -143,7 +147,24 @@ export async function checkModelSetup(page) {
 
     // The webview asks for the picker and never names a file.
     const calls = await page.evaluate(() => window.modelCalls);
-    assert.ok(calls.every(([, args]) => !args || Object.keys(args).length === 0));
+    for (const [command, args] of calls) {
+      assert.deepEqual(args ?? {}, command === "cancel_model_task" ? {} : { kind: "speech" });
+    }
+
+    // The optional model has its own panel, and neither changes the other.
+    const optional = page.getByRole("region", { name: labels.overlapRegion });
+    await optional.getByRole("status").getByText(labels.missing).waitFor();
+    for (const [error, message] of [
+      ["wrongFile", labels.overlapWrongFile],
+      [undefined, labels.imported],
+    ]) {
+      await optional.getByRole("button", { name: labels.import, exact: true }).click();
+      await finish(error);
+      await optional.getByRole("status").getByText(message).waitFor();
+    }
+    const last = await page.evaluate(() => window.modelCalls.at(-1));
+    assert.deepEqual(last, ["import_model", { kind: "overlap" }]);
+    await seesStatus(labels.imported);
 
     // A file that is only present is not reported as checked.
     await page.addInitScript(() => (window.hasModel = true));

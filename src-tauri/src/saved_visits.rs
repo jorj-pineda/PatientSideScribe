@@ -1656,7 +1656,7 @@ mod tests {
             |writer| writer.json(TRANSCRIPT_FILE, &transcript_json(OTHER_ID)),
             |writer| {
                 let mut newer = transcript_json(ID);
-                newer["version"] = json!(2);
+                newer["version"] = json!(3);
                 writer.json(TRANSCRIPT_FILE, &newer);
             },
             |writer| {

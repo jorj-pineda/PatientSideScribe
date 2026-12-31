@@ -10,6 +10,8 @@
   --notice: #e0f0ee;
   --control-border: #788684;
   --danger: #a3261d;
+  --caution: #784702;
+  --caution-surface: #fff5de;
   --record: #b3261e;
   --on-record: #ffffff;
 
@@ -32,6 +34,8 @@
     --notice: #17332f;
     --control-border: #7f8e8b;
     --danger: #ffb0a6;
+    --caution: #ffda86;
+    --caution-surface: #382b18;
     --record: #ff8a7a;
     --on-record: #3a0703;
   }
@@ -568,6 +572,46 @@ h2 {
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
+}
+
+.transcript.timed .overlapping {
+  padding-left: 0.75rem;
+  border-left: 0.25rem solid var(--caution);
+}
+
+.transcript.timed .overlap {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.75rem;
+  background: var(--caution-surface);
+  color: var(--caution);
+}
+
+.transcript.timed li p.overlap,
+.transcript.timed .overlap p {
+  cursor: auto;
+}
+
+.transcript.timed .overlap p {
+  padding: 0;
+}
+
+.transcript.timed .overlap .time,
+.overlap button {
+  color: inherit;
+}
+
+.overlap .time {
+  white-space: nowrap;
+}
+
+.overlap button {
+  border-color: currentColor;
+  background: transparent;
 }
 
 .visually-hidden {

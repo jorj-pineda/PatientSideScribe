@@ -7,6 +7,7 @@ mod library;
 mod library_key;
 mod microphone;
 mod models;
+mod overlap;
 mod playback;
 mod private_files;
 mod recording;
@@ -29,7 +30,8 @@ use consent::{AttemptId, Confirmation, ConsentPrompt};
 use library::{Library, LibraryView};
 use library_key::KeyError;
 use microphone::SystemMicrophone;
-use models::{ModelError, ModelStore};
+use models::{ModelError, ModelKind, ModelStore};
+use overlap::OverlapCheck;
 use playback::Playback;
 use recording::{Interruption, Recorder, StartError, Status};
 use saved_visits::{LibraryError, Listing, VisitDetails, VisitId};
@@ -346,13 +348,20 @@ fn start_transcription(
     models: State<'_, ModelStore>,
     visit_id: VisitId,
     language: SpokenLanguage,
+    check_overlap: bool,
 ) -> Result<(), TranscriptionError> {
     let data = model_data(&app)?;
     // A recording that starts after the check locks the library.
     let begin = || models.begin(|| recorder.is_active());
     library.transcribe(&visit_id, begin, |visit, task| {
         Job::start(visit, task, language, StayAwake::begin, move |task| {
-            Whisper::load(task, &data)
+            let whisper = Whisper::load(task, &data)?;
+            let overlap = if check_overlap {
+                OverlapCheck::load(task, &data)
+            } else {
+                OverlapCheck::Skipped
+            };
+            Ok((whisper, overlap))
         })
     })
 }
@@ -383,8 +392,12 @@ fn saved_transcript(
 
 /// Reports only whether a file is there. It can still fail `verify_model`.
 #[tauri::command(async)]
-fn has_model(app: AppHandle, models: State<'_, ModelStore>) -> Result<bool, ModelError> {
-    models.is_present(&model_data(&app)?)
+fn has_model(
+    app: AppHandle,
+    models: State<'_, ModelStore>,
+    kind: ModelKind,
+) -> Result<bool, ModelError> {
+    models.is_present(kind, &model_data(&app)?)
 }
 
 #[tauri::command]
@@ -392,11 +405,12 @@ async fn import_model(
     window: WebviewWindow,
     recorder: State<'_, Recorder>,
     models: State<'_, ModelStore>,
+    kind: ModelKind,
 ) -> Result<(), ModelError> {
     let data = model_data(&window)?;
     let task = models.begin(|| recorder.is_active())?;
-    let source = task.pick(&window).await?;
-    tauri::async_runtime::spawn_blocking(move || task.import(&data, &source))
+    let source = task.pick(kind, &window).await?;
+    tauri::async_runtime::spawn_blocking(move || task.import(kind, &data, &source))
         .await
         .map_err(|_| ModelError::Storage)?
 }
@@ -406,10 +420,11 @@ async fn verify_model(
     app: AppHandle,
     recorder: State<'_, Recorder>,
     models: State<'_, ModelStore>,
+    kind: ModelKind,
 ) -> Result<(), ModelError> {
     let data = model_data(&app)?;
     let task = models.begin(|| recorder.is_active())?;
-    tauri::async_runtime::spawn_blocking(move || task.read_verified(&data, &mut io::sink()))
+    tauri::async_runtime::spawn_blocking(move || task.read_verified(kind, &data, &mut io::sink()))
         .await
         .map_err(|_| ModelError::Storage)?
 }

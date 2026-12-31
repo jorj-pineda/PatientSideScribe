@@ -7,3 +7,7 @@ function clock(totalSeconds: number) {
 }
 
 export const clockMs = (milliseconds: number) => clock(Math.floor(milliseconds / 1000));
+
+/** For moments that can be shorter than a second. */
+export const clockTenths = (milliseconds: number) =>
+  `${clockMs(milliseconds)}.${Math.floor((milliseconds % 1000) / 100)}`;

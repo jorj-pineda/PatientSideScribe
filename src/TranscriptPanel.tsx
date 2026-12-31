@@ -1,7 +1,9 @@
-import { type Ref, useEffect, useId, useRef, useState } from "react";
+import { Fragment, type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { type Language, messages } from "./i18n";
 import {
   cancelTranscription,
+  type Overlap,
+  type OverlapInterval,
   type SavedTranscript,
   savedTranscript,
   type SpokenLanguage,
@@ -14,7 +16,7 @@ import {
   transcriptionStatus,
 } from "./transcription";
 import type { VisitDetails } from "./library";
-import { clockMs } from "./visit";
+import { clockMs, clockTenths } from "./visit";
 
 const pollMs = 500;
 /** Often enough for a limit of five minutes. */
@@ -27,11 +29,13 @@ type Work = TranscriptionStatus | { state: "idle" | "starting" | "canceling" };
 export function TranscriptPanel({
   language,
   visit,
+  canCheckOverlap,
   onPlayFrom,
   onSessionError,
 }: {
   language: Language;
   visit: VisitDetails;
+  canCheckOverlap: boolean;
   onPlayFrom: (positionMs: number) => void;
   onSessionError: (error: unknown) => void;
 }) {
@@ -40,6 +44,7 @@ export function TranscriptPanel({
   /** `null` until Rust has answered. */
   const [saved, setSaved] = useState<SavedTranscript | null>(null);
   const [spoken, setSpoken] = useState<SpokenLanguage>("auto");
+  const [checkOverlap, setCheckOverlap] = useState(false);
   const [work, setWork] = useState<Work>({ state: "idle" });
   const sectionRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -47,6 +52,7 @@ export function TranscriptPanel({
   const headingId = useId();
   const choiceName = useId();
   const hintId = useId();
+  const overlapHintId = useId();
   const progressId = useId();
   const { state } = work;
   const working = state === "loading" || state === "transcribing";
@@ -122,7 +128,7 @@ export function TranscriptPanel({
   async function start() {
     setWork({ state: "starting" });
     try {
-      await startTranscription(visitId, spoken);
+      await startTranscription(visitId, spoken, checkOverlap && canCheckOverlap);
       setWork({ state: "loading" });
     } catch (failure) {
       const error = toTranscriptionError(failure);
@@ -170,6 +176,21 @@ export function TranscriptPanel({
               </label>
             ))}
           </fieldset>
+          <div className="choices">
+            <label>
+              <input
+                type="checkbox"
+                checked={checkOverlap && canCheckOverlap}
+                disabled={busy || !canCheckOverlap}
+                aria-describedby={overlapHintId}
+                onChange={(event) => setCheckOverlap(event.target.checked)}
+              />
+              <span>{text.overlap.check}</span>
+            </label>
+            <p id={overlapHintId} className="secondary">
+              {canCheckOverlap ? text.overlap.about : text.overlap.needsModel}
+            </p>
+          </div>
         </>
       )}
 
@@ -217,11 +238,13 @@ export function TranscriptPanel({
           {(busy || state === "failed") && <p>{text.earlier}</p>}
           <p className="notice">{text.warning}</p>
           <p className="secondary">{text.chosenLanguage(text.languages[saved.language])}</p>
+          <OverlapResult overlap={saved.overlap} text={text.overlap} />
           {!hasSpeech && <p>{text.noSpeech}</p>}
           {visit.playable && hasSpeech && <p className="secondary">{text.playHint}</p>}
           <Entries
             ref={listRef}
             entries={saved.entries}
+            overlaps={saved.overlap.state === "completed" ? saved.overlap.intervals : []}
             playableMs={visit.playable ? visit.durationMs : 0}
             text={text}
             onPlayFrom={onPlayFrom}
@@ -285,56 +308,176 @@ function watchReading(list: HTMLElement, onRead: () => void) {
   return () => ended.abort();
 }
 
+type TranscriptText = (typeof messages)[Language]["transcription"];
+
+function OverlapResult({ overlap, text }: { overlap: Overlap; text: TranscriptText["overlap"] }) {
+  if (overlap.state === "completed") {
+    return <p className="secondary">{overlap.intervals.length > 0 ? text.marked : text.unmarked}</p>;
+  }
+  return (
+    <p className={overlap.state === "unavailable" ? "message error" : "secondary"}>
+      {text[overlap.state]}
+    </p>
+  );
+}
+
+/** Hearing the second before helps to tell the voices apart. */
+const leadInMs = 1000;
+
+function meets(entry: TranscriptEntry, { startMs, endMs }: OverlapInterval) {
+  return entry.kind === "speech" && entry.startMs < endMs && entry.endMs > startMs;
+}
+
+/** Starts a little early, but never in a gap, where playback would stop. */
+function replayStart({ startMs }: OverlapInterval, entries: TranscriptEntry[]) {
+  const gapEnds = entries
+    .filter((entry) => entry.kind === "gap" && entry.endMs <= startMs)
+    .map((entry) => entry.endMs);
+  return Math.max(0, startMs - leadInMs, ...gapEnds);
+}
+
 function Entries({
   ref,
   entries,
+  overlaps,
   playableMs,
   text,
   onPlayFrom,
 }: {
   ref: Ref<HTMLOListElement>;
   entries: TranscriptEntry[];
-  /** A line that starts here or later has no audio to play. */
+  overlaps: OverlapInterval[];
+  /** Anything that starts here or later has no audio to play. */
   playableMs: number;
-  text: (typeof messages)[Language]["transcription"];
+  text: TranscriptText;
   onPlayFrom: (positionMs: number) => void;
 }) {
+  // Each interval gets one warning, on the first line it meets. Without such a
+  // line, it goes between the lines by its time.
+  const warnings = overlaps.map((interval) => ({
+    interval,
+    line: entries.findIndex((entry) => meets(entry, interval)),
+    before: entries.findIndex((entry) => entry.startMs >= interval.startMs),
+  }));
+  const show = ({ interval }: (typeof warnings)[number]) => (
+    <OverlapWarning
+      key={interval.startMs}
+      interval={interval}
+      playFromMs={interval.startMs < playableMs ? replayStart(interval, entries) : null}
+      text={text.overlap}
+      onPlayFrom={onPlayFrom}
+    />
+  );
+  const unaligned = (index: number) =>
+    warnings
+      .filter(({ line, before }) => line === -1 && before === index)
+      .map((warning) => <li key={warning.interval.startMs}>{show(warning)}</li>);
+
   return (
     <ol ref={ref} className="transcript timed">
       {entries.map((entry, index) => {
-        const [from, until] = [clockMs(entry.startMs), clockMs(entry.endMs)];
-        const time = `${from}–${until}`;
-        if (entry.kind === "gap" || entry.startMs >= playableMs) {
-          return (
-            <li key={index}>
-              <span className="time">{time}</span>
-              {entry.kind === "gap" ? (
-                <p className="message error">{text.gap(from, until)}</p>
-              ) : (
-                // The model's words, in a language the app does not know for sure.
-                <p lang="">{entry.text}</p>
-              )}
-            </li>
-          );
-        }
-        const play = () => onPlayFrom(entry.startMs);
+        const overlapping = overlaps.some((interval) => meets(entry, interval));
+        const own = warnings.filter(({ line }) => line === index);
         return (
-          <li key={index} className="playable">
-            <button type="button" className="time" aria-label={text.playLine(time)} onClick={play}>
-              <span aria-hidden="true">▶</span> {time}
-            </button>
-            <p
-              lang=""
-              onClick={() => {
-                // Dragging over the text selects it for copying.
-                if (window.getSelection()?.isCollapsed !== false) play();
-              }}
+          <Fragment key={index}>
+            {unaligned(index)}
+            <Line
+              entry={entry}
+              playable={entry.kind === "speech" && entry.startMs < playableMs}
+              overlapping={overlapping}
+              text={text}
+              onPlayFrom={onPlayFrom}
             >
-              {entry.text}
-            </p>
-          </li>
+              {own.map(show)}
+              {overlapping && own.length === 0 && (
+                <p className="overlap">{text.overlap.warning}</p>
+              )}
+            </Line>
+          </Fragment>
         );
       })}
+      {unaligned(-1)}
     </ol>
+  );
+}
+
+function OverlapWarning({
+  interval,
+  playFromMs,
+  text,
+  onPlayFrom,
+}: {
+  interval: OverlapInterval;
+  /** `null` if there is no audio to play. */
+  playFromMs: number | null;
+  text: TranscriptText["overlap"];
+  onPlayFrom: (positionMs: number) => void;
+}) {
+  return (
+    <div className="overlap">
+      <p>
+        <strong>{text.warning}</strong>{" "}
+        <span className="time">
+          {clockTenths(interval.startMs)}–{clockTenths(interval.endMs)}
+        </span>
+      </p>
+      {playFromMs !== null && (
+        <button type="button" onClick={() => onPlayFrom(playFromMs)}>
+          <span aria-hidden="true">▶</span> {text.review(clockTenths(playFromMs))}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Line({
+  entry,
+  playable,
+  overlapping,
+  text,
+  onPlayFrom,
+  children,
+}: {
+  entry: TranscriptEntry;
+  playable: boolean;
+  overlapping: boolean;
+  text: TranscriptText;
+  onPlayFrom: (positionMs: number) => void;
+  children: ReactNode;
+}) {
+  const [from, until] = [clockMs(entry.startMs), clockMs(entry.endMs)];
+  const time = `${from}–${until}`;
+  const mark = overlapping ? "overlapping" : "";
+  if (entry.kind === "gap" || !playable) {
+    return (
+      <li className={mark}>
+        <span className="time">{time}</span>
+        {entry.kind === "gap" ? (
+          <p className="message error">{text.gap(from, until)}</p>
+        ) : (
+          // The model's words, in a language the app does not know for sure.
+          <p lang="">{entry.text}</p>
+        )}
+        {children}
+      </li>
+    );
+  }
+  const play = () => onPlayFrom(entry.startMs);
+  return (
+    <li className={`playable ${mark}`}>
+      <button type="button" className="time" aria-label={text.playLine(time)} onClick={play}>
+        <span aria-hidden="true">▶</span> {time}
+      </button>
+      <p
+        lang=""
+        onClick={() => {
+          // Dragging over the text selects it for copying.
+          if (window.getSelection()?.isCollapsed !== false) play();
+        }}
+      >
+        {entry.text}
+      </p>
+      {children}
+    </li>
   );
 }

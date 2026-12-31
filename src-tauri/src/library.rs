@@ -628,7 +628,8 @@ mod tests {
     use super::*;
     use crate::{
         library_key::synthetic::{code, LIBRARY, PASSPHRASE as LIBRARY_PASSPHRASE},
-        models::{ModelError, ModelStore},
+        models::{ModelError, ModelIdentity, ModelKind, ModelStore},
+        overlap::{Interval, Overlap, OverlapCheck},
         playback::{OutputStream, Source},
         saved_visits::{synthetic::*, LibraryError},
         transcription::{Entry, Heard, Recognizer, SpokenLanguage},
@@ -1467,13 +1468,22 @@ mod tests {
             models: &ModelStore,
             gate: Option<mpsc::Receiver<()>>,
         ) -> Result<mpsc::Receiver<()>, TranscriptionError> {
+            self.transcribe_checking(models, gate, || OverlapCheck::Skipped)
+        }
+
+        fn transcribe_checking(
+            &self,
+            models: &ModelStore,
+            gate: Option<mpsc::Receiver<()>>,
+            check: impl FnOnce() -> OverlapCheck + Send + 'static,
+        ) -> Result<mpsc::Receiver<()>, TranscriptionError> {
             let (reached, waiting) = mpsc::channel();
             let awake = self.awake.clone();
             self.library.transcribe(
                 &id(ID),
                 || models.begin(|| false),
                 |visit, task| {
-                    let load = move |_: &Task| Ok(FakeModel { gate, reached });
+                    let load = move |_: &Task| Ok((FakeModel { gate, reached }, check()));
                     let stay_awake = move || Awake::begin(awake);
                     Job::start(visit, task, SpokenLanguage::Spanish, stay_awake, load)
                 },
@@ -1531,10 +1541,19 @@ mod tests {
     }
 
     fn ready(entries: Vec<Entry>) -> SavedTranscript {
+        ready_with(entries, Overlap::Skipped)
+    }
+
+    fn ready_with(entries: Vec<Entry>, overlap: Overlap) -> SavedTranscript {
         SavedTranscript::Ready {
             language: SpokenLanguage::Spanish,
             entries,
+            overlap,
         }
+    }
+
+    fn detector(models: &ModelStore) -> ModelIdentity {
+        models.begin(|| false).unwrap().model(ModelKind::Overlap)
     }
 
     fn heard(start_ms: u64, end_ms: u64, samples: usize) -> Entry {
@@ -1566,6 +1585,87 @@ mod tests {
         // The model is free again, and playback was not disturbed.
         assert!(models.begin(|| false).is_ok());
         assert_eq!(rig.pull(5000), speech(5000));
+    }
+
+    #[test]
+    fn saves_overlaps_beside_the_untouched_text_and_reopens_them() {
+        let (rig, models) = (Rig::new(), models());
+        damage(&rig.folder.join(audio_file(2)));
+        rig.unlock(ID).unwrap();
+        rig.transcribe(&models, None).unwrap();
+        assert_eq!(rig.result(), Status::Done);
+        let SavedTranscript::Ready { entries, .. } = rig.transcript() else {
+            panic!("no transcript");
+        };
+
+        let model = detector(&models);
+        let checked = model.clone();
+        let everywhere = || {
+            OverlapCheck::running(
+                checked,
+                Box::new(|_| Some(std::iter::once(0..160_000).collect())),
+            )
+        };
+        rig.transcribe_checking(&models, None, everywhere).unwrap();
+        assert_eq!(rig.result(), Status::Done);
+        rig.library.lock();
+        rig.unlock(ID).unwrap();
+        // Neither reaches into the damaged part or past the end.
+        let intervals = [(0, 5000), (10_000, 12_000)]
+            .map(|(start_ms, end_ms)| Interval { start_ms, end_ms })
+            .to_vec();
+        let overlap = Overlap::Completed { model, intervals };
+        assert_eq!(rig.transcript(), ready_with(entries, overlap));
+    }
+
+    #[test]
+    fn a_detector_that_fails_does_not_lose_the_text() {
+        let checks: [fn(ModelIdentity) -> OverlapCheck; 3] = [
+            |_| OverlapCheck::Unavailable,
+            |model| OverlapCheck::running(model, Box::new(|_| None)),
+            |model| OverlapCheck::running(model, Box::new(|_| panic!("synthetic"))),
+        ];
+        for check in checks {
+            let (rig, models) = (Rig::unlocked(), models());
+            let model = detector(&models);
+            rig.transcribe_checking(&models, None, move || check(model))
+                .unwrap();
+            assert_eq!(rig.result(), Status::Done);
+            let entries = vec![heard(1000, 12_000, 192_000)];
+            assert_eq!(rig.transcript(), ready_with(entries, Overlap::Unavailable));
+        }
+    }
+
+    #[test]
+    fn stopping_while_the_detector_runs_saves_nothing() {
+        let stops: [fn(&Rig, &ModelStore); 3] = [
+            |rig, _| assert_eq!(rig.library.cancel_transcription(&id(ID)), None),
+            |rig, _| rig.library.lock(),
+            |_, models| models.interrupt(ModelError::Recording),
+        ];
+        for stop in stops {
+            let (rig, models) = (Rig::unlocked(), models());
+            let before = rig.files();
+            let model = detector(&models);
+            let (reached, waiting) = mpsc::channel();
+            let (gate, release) = mpsc::channel::<()>();
+            let check = move || {
+                let detect = move |_: &[f32]| {
+                    let _ = reached.send(());
+                    let _ = release.recv();
+                    Some(vec![])
+                };
+                OverlapCheck::running(model, Box::new(detect))
+            };
+            rig.transcribe_checking(&models, None, check).unwrap();
+            waiting.recv().unwrap();
+            stop(&rig, &models);
+            drop(gate);
+            models.wait_until_idle();
+            // The visit is 12 seconds long, so a second slice was still due.
+            assert!(waiting.try_recv().is_err(), "it started another slice");
+            assert_eq!(rig.files(), before);
+        }
     }
 
     #[test]
