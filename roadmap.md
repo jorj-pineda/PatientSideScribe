@@ -81,8 +81,11 @@ until step 3 is complete.
       and Mexican Spanish before the model runs on December 25, 2026.
 - [ ] Compare Whisper Base and Small outside the app on a small synthetic set. If
       Base misses a target, change the default before building around it.
-- [ ] Build whisper.cpp through whisper-rs on macOS and Windows in CI. Set the
+- [x] Build whisper.cpp through whisper-rs on macOS and Windows in CI. Set the
       oldest supported processor and decide whether to support Intel Macs.
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52794485368)
+      for [pull request 55](https://github.com/jorj-pineda/PatientSideScribe/pull/55)
+      on December 30, 2026. The README lists the [processors](README.md#processor-support).
 - [ ] Import a local model file. Accept it only if its size and SHA-256 match
       [the pinned catalog](models/whisper.json). Check the file again before each
       use. Test missing, truncated, changed, and wrong files. Replacing the model

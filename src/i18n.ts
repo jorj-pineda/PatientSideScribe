@@ -1,4 +1,5 @@
 import type { LibraryError, VisitEnding } from "./library";
+import type { ModelError } from "./model";
 import type { ActiveStatus, Interruption, StartError } from "./recording";
 import type { CopyError } from "./sample-copy";
 
@@ -131,6 +132,27 @@ type LibraryMessages = {
   successes: Record<Extract<LibraryMessage, { kind: "success" }>["key"], string>;
 };
 
+export type ModelTask = "importing" | "verifying";
+
+export type ModelMessage =
+  | { kind: "error"; key: ModelError }
+  | { kind: "success"; key: "imported" | "verified" };
+
+type ModelMessages = {
+  heading: string;
+  about: string;
+  missing: string;
+  present: string;
+  import: string;
+  replace: string;
+  verify: string;
+  cancel: string;
+  lookAgain: string;
+  tasks: Record<ModelTask, string>;
+  errors: Record<ModelError, string>;
+  successes: Record<Extract<ModelMessage, { kind: "success" }>["key"], string>;
+};
+
 type Messages = {
   language: string;
   sampleTitle: string;
@@ -145,6 +167,7 @@ type Messages = {
   showingCopy: string;
   recording: RecordingMessages;
   library: LibraryMessages;
+  model: ModelMessages;
   copy: CopyMessages;
 };
 
@@ -319,6 +342,47 @@ export const messages: Record<Language, Messages> = {
       successes: {
         locked: "Recording locked.",
         deleted: "Recording deleted.",
+      },
+    },
+    model: {
+      heading: "Transcription model",
+      about:
+        "The app cannot transcribe yet, but you can add the model it will use. Download ggml-large-v3-turbo.bin (1.6 GB), then import it here. The README links to the file. The app keeps its own copy.",
+      missing: "No model has been added.",
+      present: "A model file is saved. Check it to make sure it is complete and unchanged.",
+      import: "Import model…",
+      replace: "Replace model…",
+      verify: "Check model",
+      cancel: "Cancel",
+      lookAgain: "Try again",
+      tasks: {
+        importing: "Importing and checking the model. This can take a few minutes.",
+        verifying: "Checking the model…",
+      },
+      errors: {
+        recording:
+          "Recording comes first, so work on the model stopped. Try again after you finish recording.",
+        busy: "The app is still working on the model. Try again in a moment.",
+        canceled: "Canceled. Nothing was changed.",
+        pickerFailed: "The app could not open the file picker. Try again.",
+        notAFile: "Choose the model file itself, not a folder or a link. Nothing was changed.",
+        sourceUnreadable:
+          "The app could not read that file. Check that it is still there and that you can open it. Nothing was changed.",
+        incomplete:
+          "That file is incomplete. Download it again, then import the new file. Nothing was changed.",
+        wrongFile:
+          "That is not the right file, or it is damaged. Choose ggml-large-v3-turbo.bin. Nothing was changed.",
+        notInstalled: "The model file is no longer there. Import it again.",
+        changed: "The saved model is damaged or was changed. Replace it before you use it.",
+        diskFull: "There is not enough free disk space. Free up at least 2 GB, then try again.",
+        unsafeLocation:
+          "The app found a link or an unexpected item where the model belongs, so it changed nothing. The README explains where to look.",
+        storage:
+          "The app could not read or save its copy of the model. Check the folder permissions, then try again.",
+      },
+      successes: {
+        imported: "Model imported. It is complete and unchanged.",
+        verified: "The model is complete and unchanged.",
       },
     },
     copy: {
@@ -547,6 +611,48 @@ export const messages: Record<Language, Messages> = {
       successes: {
         locked: "Grabación bloqueada.",
         deleted: "Grabación eliminada.",
+      },
+    },
+    model: {
+      heading: "Modelo de transcripción",
+      about:
+        "La aplicación todavía no transcribe, pero ya puede agregar el modelo que usará. Descargue ggml-large-v3-turbo.bin (1.6 GB) e impórtelo aquí. El enlace está en el archivo README. La aplicación guarda su propia copia.",
+      missing: "No hay ningún modelo.",
+      present: "Hay un modelo guardado. Compruebe que esté completo y sin cambios.",
+      import: "Importar modelo…",
+      replace: "Reemplazar modelo…",
+      verify: "Comprobar modelo",
+      cancel: "Cancelar",
+      lookAgain: "Intentar de nuevo",
+      tasks: {
+        importing: "Importando y comprobando el modelo. Puede tardar unos minutos.",
+        verifying: "Comprobando el modelo…",
+      },
+      errors: {
+        recording:
+          "La grabación tiene prioridad, así que se detuvo el trabajo con el modelo. Cuando termine de grabar, inténtelo de nuevo.",
+        busy: "La aplicación todavía está trabajando con el modelo. Inténtelo de nuevo en un momento.",
+        canceled: "Cancelado. No se modificó nada.",
+        pickerFailed: "No se pudo abrir la ventana para elegir el archivo. Inténtelo de nuevo.",
+        notAFile: "Elija el archivo del modelo, no una carpeta ni un enlace. No se modificó nada.",
+        sourceUnreadable:
+          "No se pudo leer el archivo. Revise que siga ahí y que pueda abrirlo. No se modificó nada.",
+        incomplete:
+          "El archivo está incompleto. Descárguelo otra vez e importe el nuevo. No se modificó nada.",
+        wrongFile:
+          "No es el archivo correcto o está dañado. Elija ggml-large-v3-turbo.bin. No se modificó nada.",
+        notInstalled: "El modelo ya no está en la computadora. Impórtelo de nuevo.",
+        changed: "El modelo guardado está dañado o cambió. Antes de usarlo, reemplácelo.",
+        diskFull:
+          "No hay suficiente espacio en el disco. Libere al menos 2 GB e inténtelo de nuevo.",
+        unsafeLocation:
+          "Hay un enlace o un elemento inesperado en el lugar del modelo, así que no se modificó nada. El archivo README explica dónde buscar.",
+        storage:
+          "No se pudo leer o guardar la copia del modelo. Revise los permisos de la carpeta e inténtelo de nuevo.",
+      },
+      successes: {
+        imported: "Modelo importado. Está completo y sin cambios.",
+        verified: "El modelo está completo y sin cambios.",
       },
     },
     copy: {
