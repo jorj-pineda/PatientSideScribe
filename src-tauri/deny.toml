@@ -67,6 +67,10 @@ crate = "tokio"
 deny = ["net"]
 
 [[bans.features]]
+crate = "rustix"
+deny = ["net"]
+
+[[bans.features]]
 crate = "mio"
 deny = ["net"]
 
