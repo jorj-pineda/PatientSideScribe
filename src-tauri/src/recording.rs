@@ -2181,7 +2181,20 @@ pub(crate) mod tests {
     fn the_system_lists_the_request_only_while_recording() {
         assert_awake_only_while_recording(
             |state| Rig::staying_awake_with(state, StayAwake::begin),
-            |_| keeps_computer_awake(),
+            |rig| {
+                if !matches!(rig.recorder.status(), Status::Recording(_)) {
+                    return keeps_computer_awake();
+                }
+                // A slow OS query must not trip the recording's input stall timer.
+                let query = thread::spawn(keeps_computer_awake);
+                let mut at_ms = 500;
+                while !query.is_finished() {
+                    thread::sleep(Duration::from_millis(100));
+                    rig.hear(at_ms, &[0; 8]);
+                    at_ms += 1;
+                }
+                query.join().unwrap()
+            },
         );
     }
 
