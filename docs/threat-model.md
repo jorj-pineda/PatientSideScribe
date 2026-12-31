@@ -1,48 +1,52 @@
 # Threat model
 
-This page covers the library key. The rest of the threat model is part of
-[step 5 of the roadmap](../roadmap.md#step-5-release).
+Patient Side Scribe 0.1 assumes you trust the installed app, your computer, and
+your operating system. On macOS and Windows, the main protection is encryption
+of saved visits in the `Patient Side Scribe` folder in your home folder.
 
-## What the library key protects
+## If someone copies your files
 
-Someone who copies the `Patient Side Scribe` folder, for example from a stolen disk or a
-synced folder, cannot read recordings or transcripts without the passphrase or
-the recovery code. They can see how many recordings there are, when they were made,
-and about how long they are.
+Each new visit has its own key. The library's public key locks that key.
+The app keeps two encrypted copies of the library's private key. Your passphrase
+opens one copy. The recovery code opens the other during a passphrase reset. Visits in formats 1 and 2 still need their own passphrases.
 
-They can also try to guess the passphrase on their own computers. The app uses scrypt with
-256 MiB of memory for each guess, which makes guessing slow. It does not make a weak
-passphrase strong. The recovery code is random and has 140 bits, so guessing it is not
-practical.
+A thief with only the folder cannot read the audio, transcript, or encrypted
+visit details. File names, dates, and sizes reveal how many visits you recorded,
+roughly when and for how long, and which have transcripts. A thief can guess
+passphrases offline. Each scrypt guess uses 256 MiB of memory. A weak passphrase
+can still be guessed. The random recovery code has 140 bits.
 
-Changing the passphrase does not change the library's private key. Someone who has an old copy
-of the files and the old passphrase can still open recordings, including new ones they
-copy later.
+## Backups and synced copies
 
-## What it does not protect
+A backup or sync service with access to the folder can copy the encrypted visits
+and key files to other devices or cloud storage. Deleting a visit in the app
+cannot erase every copy. A service may keep earlier versions or propagate a
+deletion to other devices. Audio you decrypt outside the app can also end up
+in a backup in plain text.
 
-- **A swapped public key.** Recording needs no secret, so the app cannot prove that the public
-  key is yours at that moment. It checks that the key matches the ID in the names of all three
-  files. Someone who can write to the folder can replace the key and rename the files to
-  match. New recordings would then open for that person and not for you. The app detects
-  the swap the next time you unlock the library or use the recovery code, and refuses to continue.
-  Recordings made before the swap stay safe. Recordings made during it cannot be recovered
-  without the other person's key.
-- **Software that runs as you.** It can read the screen, the passphrase as you type it, and the
-  app's memory while the library is unlocked. It can also delete recordings.
-- **Deletion.** Anyone who can use your computer account can delete recordings, in the app
-  or in the file manager. The app asks for confirmation but not for the passphrase.
-- **Lost secrets.** Without the passphrase and the recovery code, nobody can open the
-  recordings. We cannot help.
-- **Old copies.** Backups and synced copies keep deleted recordings and earlier key files.
+Resetting your passphrase keeps the same private key. Someone with an old backup
+and its passphrase can still unlock newer visits from that library if they copy
+them later. [Back up the whole folder](../README.md#back-up-your-library).
+Keep the recovery code separately on paper. The app shows it only during
+setup and never saves or logs it. If you lose both secrets, we cannot recover
+your library. Neither secret can replace a missing visit key.
 
-## While the app runs
+## If someone can change your files
 
-- Recording uses only the public key. The app drops the private key before the microphone opens.
-- The private key stays in the Rust side of the app. It is dropped after five idle minutes, and
-  when you lock the library, start a recording, reload the window, or quit.
-- A transcription holds the key of one recording and never the library's key.
-- The recovery code reaches the interface once, during setup. It is not written to a file or a
-  log. It stays in memory until setup ends.
-- Dropping a key releases its memory. We have not checked that every copy is overwritten. Copies
-  in swap files, crash reports, or the interface's memory can last longer.
+Anyone with access to your account can delete recordings while the library is
+locked. Recording needs only the public key. The app checks its ID against the
+three library file names. Someone who replaces that key and renames the files
+to match can open visits recorded during the swap if they obtain those files.
+You cannot open those visits without their private key. The swap leaves earlier
+visits encrypted under your original key. The next unlock or
+recovery attempt detects the mismatch and stops.
+
+## Malware and an open visit
+
+Malware running as you can capture your passphrase or recovery code, read the
+screen, or copy decrypted audio and keys from memory. Rust keeps the private key out of the interface.
+It drops the key after five idle minutes, before the microphone opens, and
+when you lock the library, reload the window, or quit.
+An active transcription can continue past the idle lock with one visit key.
+The transcript stays hidden until you unlock. Dropping a key does not guarantee
+that every copy disappears from memory, swap files, or crash reports.
