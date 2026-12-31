@@ -243,7 +243,7 @@ export const messages: Record<Language, Messages> = {
     recording: {
       heading: "Record a visit",
       about:
-        "Ask everyone’s permission before you record. Recordings stay encrypted on this computer. Closing it or choosing Sleep ends the recording.",
+        "Ask everyone’s permission before you record. Recordings stay encrypted on this computer. Closing the lid or choosing Sleep ends the recording.",
       blocked: "Before you can record, finish the step under “Your recordings” below.",
       open: "Record a visit…",
       openAnother: "Record another visit…",
@@ -345,7 +345,7 @@ export const messages: Record<Language, Messages> = {
       unlock: "Unlock library",
       forgot: "I forgot my passphrase…",
       unlockedAbout:
-        "The library locks after 5 minutes without playback, use of playback controls, or transcript activity. Locking it yourself stops transcription.",
+        "The library locks after 5 minutes unless you play audio, use playback controls, or read a transcript. Locking it yourself stops transcription.",
       lock: "Lock library",
       resetTitle: "Choose a new passphrase",
       resetAbout:
@@ -730,7 +730,7 @@ export const messages: Record<Language, Messages> = {
       unlock: "Desbloquear biblioteca",
       forgot: "Olvidé mi contraseña…",
       unlockedAbout:
-        "Si no reproduce una grabación, ni usa los controles de reproducción ni lee una transcripción, la biblioteca se bloquea sola a los 5 minutos. Si usted la bloquea, la transcripción se detiene.",
+        "Si no reproduce una grabación ni usa los controles de reproducción ni lee una transcripción, la biblioteca se bloquea sola a los 5 minutos. Si usted la bloquea, la transcripción se detiene.",
       lock: "Bloquear biblioteca",
       resetTitle: "Elija una nueva contraseña",
       resetAbout:
