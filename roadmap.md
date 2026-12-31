@@ -77,9 +77,8 @@ reported with the audio saved so far.
 Use the existing passphrase unlock. Treat the transcript format as provisional
 until step 3 is complete.
 
-- [ ] Write accuracy targets for each language and get Jorge's approval before
-      running a model. Set separate targets for overall words, numbers and doses,
-      negations, medication names, and invented text.
+- [x] Jorge approved the [accuracy targets](models/screen/README.md) for English
+      and Mexican Spanish before the model runs on December 25, 2026.
 - [ ] Compare Whisper Base and Small outside the app on a small synthetic set. If
       Base misses a target, change the default before building around it.
 - [ ] Build whisper.cpp through whisper-rs on macOS and Windows in CI. Set the
@@ -390,7 +389,7 @@ out of search results after a rebuild.
 
 - Signing for 0.1. It requires paid accounts. Without it, macOS and Windows
   warn patients about the installer. Decide the budget during step 1.
-- Accuracy targets and the default Whisper model. Decide in step 2.
+- The default Whisper model. Turbo remains under evaluation in step 2.
 - The oldest supported macOS and Windows versions and processors, and whether
   to support Intel Macs. Decide in step 2.
 - The order of work after 0.1.
