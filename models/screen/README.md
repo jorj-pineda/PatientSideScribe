@@ -99,3 +99,5 @@ See the [Turbo medication continuation experiment](continuations.md).
 See the [Turbo uncertainty and replay study](uncertainty.md).
 
 See the [Turbo and Large-v3 disagreement study](disagreement.md).
+
+See the [medication vocabulary comparison across voices](vocabulary.md).
