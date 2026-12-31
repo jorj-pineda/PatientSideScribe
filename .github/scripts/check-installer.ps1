@@ -7,7 +7,23 @@ $setup = Start-Process $Installer -ArgumentList '/S' -Wait -PassThru
 if ($setup.ExitCode -ne 0) { throw "The installer exited with $($setup.ExitCode)." }
 
 $folder = Join-Path $env:LOCALAPPDATA 'Patient Side Scribe'
-$app = Start-Process (Join-Path $folder 'patient-side-scribe.exe') -PassThru
+$exe = Join-Path $folder 'patient-side-scribe.exe'
+# Visual Studio on the hosted runner can hide missing runtime DLLs.
+$imports = & llvm-readobj --coff-imports $exe
+if ($LASTEXITCODE -ne 0 -or -not ($imports -match '^\s*Name: .+\.dll\s*$')) {
+  throw 'Could not inspect the installed executable imports.'
+}
+foreach ($line in $imports) {
+  if ($line -match '^\s*Name: ((?:msvcp|vcruntime|concrt|vcomp)14\w*\.dll)\s*$') {
+    $dll = $Matches[1]
+    Write-Output "Runtime dependency: $dll"
+    if (-not (Test-Path -LiteralPath (Join-Path $folder $dll) -PathType Leaf)) {
+      throw "The installer did not include $dll."
+    }
+  }
+}
+
+$app = Start-Process $exe -PassThru
 $deadline = (Get-Date).AddSeconds(30)
 do {
   Start-Sleep -Seconds 1
