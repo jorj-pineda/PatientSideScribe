@@ -3,7 +3,6 @@
 mod consent;
 #[cfg(test)]
 mod faults;
-mod keep_awake;
 mod library;
 mod library_key;
 mod microphone;
@@ -49,7 +48,7 @@ use whisper::Whisper;
 
 fn main() -> tauri::Result<()> {
     let builder = tauri::Builder::default()
-        .manage(Recorder::new(SystemMicrophone))
+        .manage(Recorder::new(SystemMicrophone, StayAwake::begin))
         .manage(Library::new(SystemSpeaker))
         .manage(ModelStore::pinned()?)
         // The webview would otherwise get the microphone without asking Rust.

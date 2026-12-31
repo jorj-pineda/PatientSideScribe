@@ -156,7 +156,8 @@ To restore, quit the app and copy the whole folder back. Do not mix files from t
    cannot show the icon, it tells you to stop from its window.
 6. Keep the lid open. The app asks the computer to stay awake while it records.
    The screen can still turn off and lock. Closing the lid or choosing Sleep
-   ends the recording.
+   ends the recording. If the system refuses the request, the app warns you and
+   keeps recording.
 7. Select **Stop recording**. The app shows the folder with your recording.
 
 Rust opens the microphone only after it uses up your confirmation, and each

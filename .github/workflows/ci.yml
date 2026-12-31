@@ -39,7 +39,7 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Verify that recording keeps the computer awake
-        run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe recording::tests::the_computer_stays_awake_only_while_recording -- --exact --ignored --nocapture
+        run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe recording::tests::the_system_lists_the_request_only_while_recording -- --exact --ignored --nocapture
       - name: Verify that macOS drops the request to stay awake
         if: runner.os == 'macOS'
         run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe stay_awake::tests::macos_stays_awake_until_the_request_is_dropped -- --exact --ignored --nocapture
