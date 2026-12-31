@@ -34,7 +34,8 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "bundleVCRuntime": true
+      "bundleVCRuntime": true,
+      "webviewInstallMode": { "type": "offlineInstaller" }
     },
     "macOS": {
       "signingIdentity": "-",
