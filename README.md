@@ -69,8 +69,10 @@ To see the features in your build, run
 
 ## Install a test build
 
-Every CI run builds release installers for Macs with Apple silicon and for
-64-bit Windows. Use them for testing with made-up visits only. They are not
+CI builds release installers for Apple silicon Macs and 64-bit Windows on
+pushes to `main`. To request installers, select **Run workflow** on the CI page
+or start a pull request title with `[installers]` before opening it or pushing
+another commit. Use them for testing with made-up visits only. They are not
 signed by a known developer, so both systems warn you.
 
 1. Sign in to GitHub and open a finished run on the
