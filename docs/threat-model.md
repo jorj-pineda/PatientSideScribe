@@ -39,8 +39,11 @@ logs it. Losing both secrets locks you out. Neither replaces a missing visit key
 Anyone using your account can delete locked visits. Recording requires only
 the public key. The app checks its ID against the three library file names.
 Someone who swaps the key and renames the files to match can decrypt new
-recordings they copy. Only their private key opens those recordings. Earlier
-visits stay protected. The next unlock or recovery attempt detects the mismatch.
+recordings they copy. Only their private key opens those recordings. The next
+unlock or recovery attempt detects a swap that is still in place.
+
+Earlier visits stay unreadable to them. Someone who can change the folder can
+also add or replace whole visits, and the app cannot tell.
 
 Malware running as you can capture keystrokes, read the screen, or copy
 decrypted audio and keys from memory. The Rust backend drops the private key
