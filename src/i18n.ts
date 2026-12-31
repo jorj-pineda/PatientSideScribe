@@ -527,7 +527,7 @@ export const messages: Record<Language, Messages> = {
         review: (time) => `Review from ${time}`,
         skipped: "This transcript was not checked for overlapping voices.",
         unavailable:
-          "The app could not check for overlapping voices, so nothing is marked. The transcript was saved. Check the model under “Overlapping voices model (optional),” then transcribe again.",
+          "The app could not check for overlapping voices. Your transcript was saved. Verify the optional model and transcribe again.",
         marked:
           "The check for overlapping voices can miss voices or mark background noise. Unmarked lines can also contain errors.",
         unmarked:
@@ -599,7 +599,7 @@ export const messages: Record<Language, Messages> = {
     overlapModel: {
       heading: "Overlapping voices model (optional)",
       about:
-        "With this model, the app can mark where voices may overlap, so you can listen to those moments. You can transcribe without it. Download model.onnx (6 MB), then import it here. The README links to the file. The app keeps its own copy.",
+        "Marks passages where people may be speaking at the same time. Download model.onnx (6 MB) from the README link and import it here. The app keeps a copy.",
       tasks: { importing: "Importing and checking the model…" },
       errors: {
         wrongFile:
@@ -915,7 +915,7 @@ export const messages: Record<Language, Messages> = {
         review: (time) => `Escuchar desde ${time}`,
         skipped: "En esta transcripción no se buscaron voces simultáneas.",
         unavailable:
-          "No se pudieron buscar voces simultáneas, así que no hay nada marcado. La transcripción se guardó. Compruebe el modelo en «Modelo para detectar voces simultáneas (opcional)» y transcriba de nuevo.",
+          "No se pudieron buscar voces simultáneas. Se guardó la transcripción. Verifique el modelo opcional y vuelva a transcribir.",
         marked:
           "El detector puede pasar por alto voces simultáneas o marcar ruido de fondo. Las líneas sin marca también pueden tener errores.",
         unmarked:
@@ -989,7 +989,7 @@ export const messages: Record<Language, Messages> = {
     overlapModel: {
       heading: "Modelo para detectar voces simultáneas (opcional)",
       about:
-        "Con este modelo, la aplicación puede marcar dónde puede haber varias voces a la vez, para que escuche esos momentos. Si no lo tiene, igual puede transcribir. Descargue model.onnx (6 MB) e impórtelo aquí. El enlace está en el archivo README. La aplicación guarda su propia copia.",
+        "Marca los momentos en que se pueden escuchar varias voces a la vez. Descargue model.onnx (6 MB) desde el enlace del README e impórtelo aquí. La aplicación guarda una copia.",
       tasks: { importing: "Importando y comprobando el modelo…" },
       errors: {
         wrongFile:
