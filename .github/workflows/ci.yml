@@ -57,6 +57,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Install cargo-deny
         run: |
@@ -75,6 +78,12 @@ jobs:
       - name: Check Rust crates in the Windows build
         if: ${{ !cancelled() }}
         run: cargo-deny --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc check advisories bans sources
+      - name: Check npm packages that ship in the app
+        if: ${{ !cancelled() }}
+        run: node --test .github/scripts/npm-packages.test.mjs
+      - name: Audit npm packages, including development tools
+        if: ${{ !cancelled() }}
+        run: npm audit --package-lock-only --include=dev
 
   installers:
     if: github.event_name != 'pull_request' || startsWith(github.event.pull_request.title, '[installers]')
