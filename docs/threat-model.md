@@ -11,8 +11,10 @@ timestamps remain visible. Audio, transcripts, and visit details are encrypted.
 
 Each new visit has a key locked with the library's public key. The app keeps
 two encrypted copies of the corresponding private key. Your passphrase opens
-one. The random 140-bit recovery code opens the other during a passphrase reset.
-Visits in formats 1 and 2 still need their own passphrases.
+one. The random 140-bit recovery code opens the other. Anyone with a copy of the
+folder and either secret can read your visits. Resetting the passphrase does not
+change the recovery code. Visits in formats 1 and 2 still need their own
+passphrases.
 
 A thief can guess passphrases offline. Each scrypt guess uses 256 MiB of memory,
 but a weak passphrase is still vulnerable.
