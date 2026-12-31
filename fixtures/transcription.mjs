@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 const cases = [
   {
     language: "English",
-    unlock: "Unlock…",
-    submit: "Unlock",
-    lock: "Lock recording",
+    unlock: "Unlock library",
+    openVisit: "Open",
+    close: "Close recording",
     region: "Transcript of this recording",
     about: "The app encrypts the transcript and saves it with this recording.",
     playLine: "Play 1:02:03–1:02:05",
@@ -29,16 +29,16 @@ const cases = [
     canceled: "Transcription canceled.",
     notInstalled: "Import the model under",
     failed: "Transcription failed.",
-    locked: "The recording was locked.",
+    locked: "The library locked itself.",
     gap: "The audio from 0:05 to 0:10 is missing or damaged",
     warning:
       "This transcript was created by a local AI model. It can miss words, get them wrong, or include words nobody said. Play the recording to check anything important, such as medicines, doses, and instructions.",
   },
   {
     language: "Español",
-    unlock: "Desbloquear…",
-    submit: "Desbloquear",
-    lock: "Bloquear la grabación",
+    unlock: "Desbloquear biblioteca",
+    openVisit: "Abrir",
+    close: "Cerrar la grabación",
     region: "Transcripción de la grabación",
     about: "La transcripción se guarda cifrada junto con la grabación.",
     playLine: "Reproducir 1:02:03–1:02:05",
@@ -62,7 +62,7 @@ const cases = [
     canceled: "Transcripción cancelada.",
     notInstalled: "Primero importe el modelo",
     failed: "La transcripción falló.",
-    locked: "La grabación se bloqueó.",
+    locked: "La biblioteca se bloqueó sola.",
     gap: "El audio de 0:05 a 0:10 falta o está dañado",
     warning:
       "Un modelo de IA local creó esta transcripción. Puede omitir palabras, equivocarse o incluir palabras que nadie dijo. Escuche la grabación para comprobar todo lo importante, como medicinas, dosis e indicaciones.",
@@ -83,6 +83,7 @@ const screenshots = process.env.TRANSCRIPT_SCREENSHOTS;
 
 export async function checkTranscription(page) {
   await page.addInitScript(id => {
+    window.unlocked = false;
     window.open = false;
     window.job = null;
     window.startError = null;
@@ -92,7 +93,7 @@ export async function checkTranscription(page) {
     window.transcriptCalls = [];
     window.playback = { state: "paused", positionMs: 0 };
     window.moves = [];
-    const visit = { id, fileDateUnixMs: 1_900_000_000_000, audioFiles: 3 };
+    const visit = { id, key: "library", fileDateUnixMs: 1_900_000_000_000, audioFiles: 3 };
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
         if (command === "recording_status") return { phase: "idle" };
@@ -100,10 +101,20 @@ export async function checkTranscription(page) {
         if (command === "list_visits") {
           return { visits: [{ ...visit, maxDurationMs: 15_000, hasEndFile: true }], skipped: 0 };
         }
-        if (command === "unlock_visit") {
+        if (command === "library_status") {
+          const transcription = window.job && { visitId: id, status: window.job };
+          return { keyState: "ready", unlocked: window.unlocked, transcription };
+        }
+        if (command === "unlock_library") {
+          window.unlocked = true;
+          return;
+        }
+        if (command === "open_visit") {
+          if (!window.unlocked || args.passphrase !== null) throw "locked";
           window.open = true;
           return {
             id,
+            key: "library",
             confirmedAtUnixMs: 1_900_000_000_000,
             promptVersion: "recording-1",
             ending: { kind: "stopped" },
@@ -114,12 +125,11 @@ export async function checkTranscription(page) {
             mismatched: false,
           };
         }
-        if (command === "lock_visit") {
+        if (command === "close_visit") {
           window.open = false;
-          window.job = null;
           return;
         }
-        if (!window.open) throw "locked";
+        if (!window.open && command !== "cancel_transcription") throw "locked";
         if (command === "playback_status") return window.playback;
         if (command === "seek_visit") {
           window.moves.push(args.positionMs);
@@ -167,10 +177,12 @@ export async function checkTranscription(page) {
     const calls = () => page.evaluate(() => window.transcriptCalls);
     const picture = name =>
       screenshots && panel.screenshot({ path: `${screenshots}/${name}-${labels.language}.png` });
+    const opener = page.locator(".visits").getByRole("button", { name: new RegExp(`^${labels.openVisit}`) });
+    const close = () => page.getByRole("button", { name: labels.close }).click();
     async function unlock() {
-      await page.getByRole("button", { name: labels.unlock }).click();
-      await page.locator('.visits input[name="passphrase"]').fill("synthetic visit only");
-      await page.getByRole("button", { name: labels.submit, exact: true }).click();
+      await page.locator('.library-key input[name="passphrase"]').fill("synthetic visit only");
+      await page.getByRole("button", { name: labels.unlock, exact: true }).click();
+      await opener.click();
     }
 
     await unlock();
@@ -271,19 +283,44 @@ export async function checkTranscription(page) {
     assert.equal(await rows.count(), 1);
     await page.evaluate(() => (window.lateCancel = false));
 
+    // Closing the recording does not stop the work, and it can be followed or
+    // canceled from the list.
+    await button("again").click();
+    await report({ state: "transcribing", percent: 25 });
+    await close();
+    await panel.waitFor({ state: "detached" });
+    const closedRow = page.locator(".visits > li");
+    await closedRow.getByRole("status").getByText(labels.transcribing).waitFor();
+    if (screenshots) {
+      await closedRow.screenshot({ path: `${screenshots}/closed-${labels.language}.png` });
+    }
+    await opener.click();
+    await seesStatus(labels.transcribing);
+    assert.ok(await panel.getByRole("radio", { name: labels.auto }).isDisabled());
+    await close();
+    await closedRow.getByRole("button", { name: labels.cancel }).click();
+    await closedRow.getByRole("status").waitFor({ state: "detached" });
+    assert.equal((await calls()).at(-1)[0], "cancel_transcription");
+    await opener.click();
+
     // Rust can lock by itself, and then no text may stay on the page.
     await save(ready(entries));
     const line = page.getByText("Take 50 mg");
-    await page.evaluate(() => (window.open = false));
+    await line.waitFor({ state: "detached" });
+    await close();
+    await opener.click();
+    await line.waitFor();
+    await page.evaluate(() => (window.unlocked = window.open = false));
     await page.getByText(labels.locked).waitFor();
     await panel.waitFor({ state: "detached" });
+    assert.equal(await line.count(), 0);
 
     // It opens again by itself, and locking takes it away again.
     await unlock();
     await line.waitFor();
     await panel.getByText(labels.warning, { exact: true }).waitFor();
     await picture("reopened");
-    await page.getByRole("button", { name: labels.lock }).click();
+    await close();
     await panel.waitFor({ state: "detached" });
     assert.equal(await line.count(), 0);
 
@@ -291,10 +328,10 @@ export async function checkTranscription(page) {
     await page.evaluate(() => {
       window.holdSaved = new Promise(resolve => (window.releaseSaved = resolve));
     });
-    await unlock();
+    await opener.click();
     await button("start").waitFor();
     assert.ok(await button("start").isDisabled());
-    await page.getByRole("button", { name: labels.lock }).click();
+    await close();
     await panel.waitFor({ state: "detached" });
     await page.evaluate(async () => {
       window.releaseSaved();
@@ -304,22 +341,22 @@ export async function checkTranscription(page) {
     assert.equal(await line.count(), 0);
 
     await save({ state: "unreadable" });
-    await unlock();
+    await opener.click();
     await seesStatus(labels.unreadable);
     assert.equal(await panel.getByRole("listitem").count(), 0);
     assert.ok(await button("again").isEnabled());
     await picture("unreadable");
-    await page.getByRole("button", { name: labels.lock }).click();
+    await close();
 
     // Without audio the text can still be read, but not made again.
     await save(ready(entries));
     await page.evaluate(() => (window.playable = false));
-    await unlock();
+    await opener.click();
     await page.getByText(labels.notPlayable).waitFor();
     await line.waitFor();
     assert.equal(await panel.getByRole("button").count(), 0);
     await page.evaluate(() => (window.playable = true));
-    await page.getByRole("button", { name: labels.lock }).click();
+    await close();
     await panel.waitFor({ state: "detached" });
     await page.evaluate(() => (window.transcriptCalls = []));
     console.log(`Transcription passed (${labels.language})`);

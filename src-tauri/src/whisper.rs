@@ -140,12 +140,13 @@ mod tests {
     use super::*;
     use crate::{
         library::Library,
+        library_key::synthetic::{LIBRARY, PASSPHRASE as LIBRARY_PASSPHRASE},
         models::{ModelError, ModelStore},
         playback::{OutputStream, Source, Speaker},
         saved_visits::{synthetic::*, VisitId},
         transcript_file::SavedTranscript,
         transcription::{Entry, Job, Status},
-        visit_folder::audio_file,
+        visit_folder::{audio_file, numbered_wav},
     };
 
     struct NoSpeaker;
@@ -171,10 +172,10 @@ mod tests {
         clip
     }
 
-    fn padded(clip: &[i16]) -> Vec<u8> {
+    fn padded(number: u32, clip: &[i16]) -> Vec<u8> {
         let mut part = clip.to_vec();
         part.resize(80_000, 0);
-        wav(16_000, &part)
+        numbered_wav(number, 16_000, &part).unwrap()
     }
 
     /// Speech, five missing seconds, and speech again, through the library and
@@ -189,20 +190,25 @@ mod tests {
         let model = data.join("models/ggml-large-v3-turbo.bin");
         fs::copy(path("PSS_TURBO_MODEL"), model).unwrap();
 
+        LIBRARY.install(home);
         for (name, clips) in [(ID, [&english, &spanish]), (OTHER_ID, [&spanish, &english])] {
-            let writer = Writer::new(home, name);
-            writer.write(&audio_file(1), &padded(clips[0]));
-            writer.write(&audio_file(2), &padded(clips[0]));
-            writer.write(&audio_file(3), &padded(clips[1]));
+            let writer = Writer::for_library(home, name, &LIBRARY.identity.to_public());
+            writer.write(&audio_file(1), &padded(1, clips[0]));
+            writer.write(&audio_file(2), &padded(2, clips[0]));
+            writer.write(&audio_file(3), &padded(3, clips[1]));
             damage(&writer.folder.join(audio_file(2)));
         }
 
         let models = ModelStore::pinned().unwrap();
         let library = Library::new(NoSpeaker);
-        let start = |visit: &VisitId, language| {
+        let unlock = || {
             library
-                .unlock(home, visit, PASSPHRASE.into(), || false)
-                .unwrap();
+                .unlock(home, LIBRARY_PASSPHRASE.into(), || false)
+                .unwrap()
+        };
+        unlock();
+        let start = |visit: &VisitId, language| {
+            library.open(home, visit, None, || false).unwrap();
             let task = models.begin(|| false).unwrap();
             let data = data.clone();
             let load = move |task: &Task| Whisper::load(task, &data);
@@ -215,9 +221,8 @@ mod tests {
         // From the file, after locking and unlocking.
         let saved = |visit: &VisitId, chosen| {
             library.lock();
-            library
-                .unlock(home, visit, PASSPHRASE.into(), || false)
-                .unwrap();
+            unlock();
+            library.open(home, visit, None, || false).unwrap();
             match library.saved_transcript(visit).unwrap() {
                 SavedTranscript::Ready { language, entries } if language == chosen => entries,
                 other => panic!("{other:?}"),
@@ -273,9 +278,6 @@ mod tests {
         let began = Instant::now();
         library.lock();
         println!("locked in {:?}", began.elapsed());
-        library
-            .unlock(home, &visit, PASSPHRASE.into(), || false)
-            .unwrap();
         // The stopped run left the English transcript from before.
         saved(&visit, SpokenLanguage::English);
         library.delete(&visit).unwrap();

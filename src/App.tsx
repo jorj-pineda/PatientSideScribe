@@ -13,6 +13,7 @@ import { ModelPanel, type ModelSetup } from "./ModelPanel";
 import { isActive, recordingStatus, type RecordingStatus } from "./recording";
 import { RecordingPanel } from "./RecordingPanel";
 import { type SampleCopy, SampleCopyPanel } from "./SampleCopyPanel";
+import { useLibraryStatus } from "./useLibraryStatus";
 import { clock } from "./visit";
 
 const languageKey = "language";
@@ -37,6 +38,10 @@ export function App() {
   });
   const [recording, setRecording] = useState<RecordingStatus>({ phase: "idle" });
   const active = isActive(recording);
+  const library = useLibraryStatus(active);
+  const canRecord =
+    library.status.state === "checking" ||
+    (library.status.state === "known" && library.status.view.keyState === "ready");
 
   function chooseLanguage(next: Language) {
     setLanguage(next);
@@ -85,6 +90,7 @@ export function App() {
       </header>
       <main>
         <RecordingPanel
+          canRecord={canRecord}
           language={language}
           recording={recording}
           onStarted={() => setRecording({ phase: "starting" })}
@@ -92,7 +98,11 @@ export function App() {
         {/* A dialog in any of these could cover the stop button. */}
         {!active && (
           <>
-            <LibraryPanel language={language} />
+            <LibraryPanel
+              language={language}
+              status={library.status}
+              onChanged={library.refresh}
+            />
             <ModelPanel language={language} setup={model} onChange={setModel} />
             <VisitView copy={copy} language={language} onCopyChange={setCopy} />
           </>

@@ -19,7 +19,7 @@ const pollMs = 500;
 
 type Work = TranscriptionStatus | { state: "idle" | "starting" | "canceling" };
 
-/** Mounted only while the visit is unlocked, so locking removes the text. */
+/** Mounted only while the visit is open, so locking the library removes the text. */
 export function TranscriptPanel({
   language,
   visit,
@@ -63,6 +63,23 @@ export function TranscriptPanel({
     savedTranscript(visitId).then(
       (found) => {
         if (!disposed) setSaved(found);
+      },
+      (error) => {
+        if (!disposed) onSessionError(error);
+      },
+    );
+    return () => {
+      disposed = true;
+    };
+  }, [visitId]);
+
+  // It may have kept running while the visit was closed or the library locked.
+  useEffect(() => {
+    let disposed = false;
+    transcriptionStatus(visitId).then(
+      (found) => {
+        if (disposed || !found || found.state === "done") return;
+        setWork((current) => (current.state === "idle" ? found : current));
       },
       (error) => {
         if (!disposed) onSessionError(error);
@@ -129,7 +146,9 @@ export function TranscriptPanel({
       <h4 id={headingId}>{text.heading}</h4>
       {visit.playable && (
         <>
-          <p className="secondary">{text.about}</p>
+          <p className="secondary">
+            {text.about} {visit.key === "passphrase" && text.stopsOnClose}
+          </p>
           <fieldset className="choices" disabled={busy} aria-describedby={hintId}>
             <legend>{text.spoken}</legend>
             <p id={hintId} className="secondary">

@@ -1,4 +1,4 @@
-import type { LibraryError, VisitEnding } from "./library";
+import type { KeyError, KeyState, LibraryError, VisitEnding } from "./library";
 import type { ModelError } from "./model";
 import type { ActiveStatus, Interruption, StartError } from "./recording";
 import type { CopyError } from "./sample-copy";
@@ -49,12 +49,12 @@ export const consentPromptVersion = "recording-1";
 type RecordingMessages = {
   heading: string;
   about: string;
+  /** Shown while the library is not ready for a new recording. */
+  blocked: string;
   open: string;
   openAnother: string;
   title: string;
   notice: string;
-  passphraseHeading: string;
-  lossWarning: string;
   askHeading: string;
   ask: string;
   suggestion: string;
@@ -87,11 +87,50 @@ type RecordingMessages = {
 
 export type LibraryMessage =
   | { kind: "error"; key: LibraryError }
-  | { kind: "success"; key: "locked" | "deleted" };
+  | { kind: "success"; key: "closed" | "deleted" };
+
+export type KeyTask = "starting" | "creating" | "unlocking" | "locking" | "resetting";
+
+export type KeyMessage =
+  | { kind: "error"; key: KeyError | "mismatch" | "setupNotConfirmed" }
+  | {
+      kind: "success";
+      key: "created" | "setupCanceled" | "unlocked" | "locked" | "lockedItself" | "reset";
+    };
+
+type KeyMessages = {
+  setupTitle: string;
+  setupAbout: string;
+  showCode: string;
+  codeTitle: string;
+  codeAbout: string;
+  lossWarning: string;
+  code: string;
+  codeHint: string;
+  written: string;
+  cancelSetup: string;
+  checkTitle: string;
+  finish: string;
+  showAgain: string;
+  unlockTitle: string;
+  passphrase: string;
+  unlock: string;
+  forgot: string;
+  unlockedAbout: string;
+  lock: string;
+  resetTitle: string;
+  resetAbout: string;
+  reset: string;
+  cancel: string;
+  /** What is wrong with the key files and what the patient can do. */
+  states: Record<Exclude<KeyState, "none" | "ready">, string>;
+  tasks: Record<KeyTask, string>;
+  errors: Record<Extract<KeyMessage, { kind: "error" }>["key"], string>;
+  successes: Record<Extract<KeyMessage, { kind: "success" }>["key"], string>;
+};
 
 type LibraryMessages = {
   heading: string;
-  about: string;
   estimates: string;
   empty: string;
   refresh: string;
@@ -101,11 +140,14 @@ type LibraryMessages = {
   upTo: (length: string) => string;
   noAudioFiles: string;
   noEndFile: string;
+  ownPassphrase: string;
+  unknownKey: string;
+  open: string;
   choose: string;
   passphrase: string;
   unlock: string;
   cancel: string;
-  unlocking: string;
+  opening: string;
   endings: Record<VisitEnding["kind"], string>;
   missingParts: (count: number) => string;
   mismatched: string;
@@ -122,10 +164,14 @@ type LibraryMessages = {
   outputLost: string;
   unreadablePart: (from: string, until: string) => string;
   skipTo: (time: string) => string;
-  lock: string;
+  close: string;
   delete: string;
   deleteTitle: string;
   deleteWarning: (time: string, length: string) => string;
+  deleteLocked: string;
+  deleteLockedTitle: string;
+  /** Both values are only estimates. */
+  deleteLockedWarning: (about: string, length: string) => string;
   keep: string;
   confirmDelete: string;
   deleting: string;
@@ -157,6 +203,8 @@ type ModelMessages = {
 type TranscriptionMessages = {
   heading: string;
   about: string;
+  /** For a recording that has its own passphrase. */
+  stopsOnClose: string;
   spoken: string;
   wrongLanguage: string;
   languages: Record<SpokenLanguage, string>;
@@ -195,6 +243,7 @@ type Messages = {
   showingBundled: string;
   showingCopy: string;
   recording: RecordingMessages;
+  key: KeyMessages;
   library: LibraryMessages;
   transcription: TranscriptionMessages;
   model: ModelMessages;
@@ -219,15 +268,13 @@ export const messages: Record<Language, Messages> = {
       heading: "Record a visit",
       about:
         "The app asks for everyone’s permission before every recording. The recording stays on this computer in an encrypted folder.",
+      blocked: "Before you can record, finish the step under “Your recordings” below.",
       open: "Record a visit…",
       openAnother: "Record another visit…",
       title: "Before you record",
       notice:
         "The microphone is off. It turns on after you select “Start recording” and stays on until you stop.",
-      passphraseHeading: "1. Choose a passphrase",
-      lossWarning:
-        "You need this passphrase to open the recording. The app does not store it and cannot reset it.",
-      askHeading: "2. Ask everyone",
+      askHeading: "Ask everyone",
       ask: "Ask each person out loud, including your clinician. Include anyone on the phone or on video.",
       suggestion: "You could say:",
       script:
@@ -239,7 +286,8 @@ export const messages: Record<Language, Messages> = {
       declined: "You chose not to record. Nothing was recorded or saved.",
       startErrors: {
         alreadyRecording: "A recording is already running.",
-        passphraseTooShort: "Use at least 12 characters for the passphrase.",
+        libraryNotReady:
+          "Your library is not ready, so no recording started. Look under “Your recordings” below.",
         notPending:
           "That prompt is no longer active, so no recording started. Open the prompt again.",
         notAcknowledged:
@@ -285,18 +333,101 @@ export const messages: Record<Language, Messages> = {
       },
       askAgain:
         "Recording does not restart by itself. To record again, ask everyone again first.",
-      saved: (length) => `${length} of audio is saved and encrypted with your passphrase.`,
+      saved: (length) => `${length} of audio is saved and encrypted.`,
       consentRecord: (time, promptVersion) =>
         `You confirmed everyone’s permission on ${time}. Prompt version: ${promptVersion}.`,
       folder: "Folder:",
       inLibrary: "You can play or delete it under “Your recordings” below.",
     },
+    key: {
+      setupTitle: "Set up your library",
+      setupAbout:
+        "Choose one passphrase to open all your new recordings. You do not need it to start a recording.",
+      showCode: "Continue",
+      codeTitle: "Write down your recovery code",
+      codeAbout:
+        "If you forget your passphrase, this code lets you choose a new one. Write it on paper and keep it somewhere safe. The app shows it only during setup and does not store it.",
+      lossWarning:
+        "If you lose both your passphrase and this code, nobody can open your recordings, ever.",
+      code: "Recovery code",
+      codeHint: "You can leave out hyphens and use lowercase letters.",
+      written: "I wrote it down",
+      cancelSetup: "Cancel setup",
+      checkTitle: "Type the code from your paper",
+      finish: "Finish setup",
+      showAgain: "Show the code again",
+      unlockTitle: "Unlock your library",
+      passphrase: "Library passphrase",
+      unlock: "Unlock library",
+      forgot: "I forgot my passphrase…",
+      unlockedAbout:
+        "Your library is unlocked. It locks itself after 5 minutes unless you play a recording or use its playback controls. If you lock it yourself, transcription stops.",
+      lock: "Lock library",
+      resetTitle: "Choose a new passphrase",
+      resetAbout:
+        "Use your recovery code. Your recordings do not change, and the code keeps working.",
+      reset: "Save new passphrase",
+      cancel: "Cancel",
+      states: {
+        visitsNeedKey:
+          "Some recordings need library key files that are missing, or the app cannot tell what they need. To protect them, the app will not create a new library. Copy every file whose name starts with “library-” from your backup to the “Patient Side Scribe” folder. If you do not need those recordings, delete them below.",
+        repairable:
+          "A library key file is missing. Use your recovery code to replace it, or copy every file whose name starts with “library-” from your backup to the “Patient Side Scribe” folder.",
+        readOnly:
+          "The recovery file is missing. You can open your recordings, but you cannot make new ones. Copy the file whose name ends with “-recovery.age” from your backup to the “Patient Side Scribe” folder.",
+        incomplete:
+          "Library key files are missing. Copy every file whose name starts with “library-” from your backup to the “Patient Side Scribe” folder.",
+        mismatched:
+          "The library key files are damaged or do not belong together. Nothing was changed. The README explains how to fix this.",
+      },
+      tasks: {
+        starting: "Creating your recovery code…",
+        creating: "Creating your library…",
+        unlocking: "Checking the passphrase…",
+        locking: "Locking the library…",
+        resetting: "Checking the code and saving the new passphrase…",
+      },
+      errors: {
+        mismatch: "The passphrases do not match. Type both again.",
+        setupNotConfirmed:
+          "Your computer could not confirm that the library was saved. Before you record, unlock it with your new passphrase to check.",
+        recording: "The library stays locked while the app records.",
+        busy: "The app is still checking another passphrase or code. Try again in a moment.",
+        locked: "The library was locked before the check ended. Try again.",
+        passphraseTooShort: "Use at least 12 characters. Type both passphrases again.",
+        wrongCode: "That is not the code the app showed. Check your paper and try again.",
+        noSetup: "The setup ended, so that code does not work. Start again to get a new one.",
+        notSetUp: "The library key files are no longer there.",
+        alreadySetUp: "A library already exists. It was not changed.",
+        visitsNeedKey: "Some recordings need an earlier library, so no new one was created.",
+        cannotUnlock:
+          "The library did not unlock. Check what you typed and try again. If you are sure it is right, a key file may be damaged.",
+        unreadable:
+          "A library key file is damaged. Nothing was changed. The README explains how to fix this.",
+        incomplete: "A library key file is missing. Nothing was changed.",
+        mismatched:
+          "The library key files do not belong together. Do not record until you fix this. The README explains how.",
+        inUse: "Another window of this app is using the library. Try again in a moment.",
+        unsafeLocation:
+          "The app found a link or an unexpected item where the library belongs, so it changed nothing. Check the “Patient Side Scribe” folder in your home folder.",
+        notConfirmed:
+          "Your computer could not confirm that the new passphrase was saved. Try the new one first. If it does not work, use the old one.",
+        storage:
+          "The app could not read or save the library key files. Check the free disk space and folder permissions, then try again.",
+      },
+      successes: {
+        created: "Your library is ready. You can record now.",
+        setupCanceled: "Setup canceled. That code does not work anymore.",
+        unlocked: "Library unlocked.",
+        locked: "Library locked.",
+        lockedItself: "The library locked itself.",
+        reset: "New passphrase saved. Use it to unlock your library.",
+      },
+    },
     library: {
       heading: "Your recordings",
-      about:
-        "Each recording needs the passphrase you chose for it. Only one can be unlocked at a time. It locks by itself after 5 minutes unless you play it or use its playback controls.",
       estimates:
-        "While a recording is locked, its date and length are estimates from file dates and names. They can be wrong.",
+        "While a recording is closed, its date and length are estimates from file dates and names. They can be wrong.",
       empty: "There are no recordings in the visits folder.",
       refresh: "Refresh list",
       skipped: (count) =>
@@ -308,11 +439,15 @@ export const messages: Record<Language, Messages> = {
       upTo: (length) => `Up to ${length} of audio`,
       noAudioFiles: "No audio files found",
       noEndFile: "The file that marks the end is missing. The recording may be incomplete.",
+      ownPassphrase: "This older recording has its own passphrase.",
+      unknownKey:
+        "The app cannot open this recording. Its key file is missing, damaged, or from a newer version of the app.",
+      open: "Open",
       choose: "Unlock…",
       passphrase: "Passphrase for this recording",
       unlock: "Unlock",
       cancel: "Cancel",
-      unlocking: "Checking the passphrase…",
+      opening: "Opening the recording…",
       endings: {
         stopped: "You stopped this recording.",
         interrupted: "This recording was interrupted.",
@@ -342,42 +477,50 @@ export const messages: Record<Language, Messages> = {
       unreadablePart: (from, until) =>
         `Playback stopped. The audio from ${from} to ${until} is missing or damaged.`,
       skipTo: (time) => `Skip to ${time} and play`,
-      lock: "Lock recording",
+      close: "Close recording",
       delete: "Delete recording…",
       deleteTitle: "Delete this recording?",
       deleteWarning: (time, length) =>
         `This deletes the recording from ${time} (${length}) and its transcript. You cannot undo this. Backups and copies made by other software are not deleted.`,
+      deleteLocked: "Delete without opening…",
+      deleteLockedTitle: "Delete without opening?",
+      deleteLockedWarning: (about, length) =>
+        `${about}. ${length}. The app has not opened this recording, so make sure it is the right one. This also deletes its transcript. You cannot undo this. Backups and copies made by other software are not deleted.`,
       keep: "Keep recording",
       confirmDelete: "Delete recording",
       deleting: "Deleting the recording…",
       errors: {
-        recording: "Recordings stay locked while the app records.",
+        recording: "Recordings stay closed while the app records.",
         busy: "The app is still checking another passphrase. Try again in a moment.",
-        locked: "The recording was locked. Enter its passphrase to unlock it again.",
+        locked: "The recording was locked. Unlock it to open it again.",
         cannotUnlock:
           "The recording did not unlock. Check the passphrase and try again. If you are sure it is right, the key file may be damaged.",
+        otherLibrary:
+          "The recording did not open. It belongs to another library, or its key file is damaged. Nothing was changed.",
         unreadable:
-          "The recording is damaged, incomplete, or from another version of the app. Nothing was changed. The README explains how to remove its folder yourself.",
+          "The recording is damaged, incomplete, or from another version of the app. Nothing was changed.",
         notFound: "The recording is no longer in the visits folder. Refresh the list.",
-        inUse: "Another window of this app is recording or showing this visit. Close it first.",
+        inUse:
+          "This recording is in use. Cancel its transcription, or close the other window of this app that has it open.",
         unsafeLocation:
           "The app found a link or an unexpected item where the recording belongs, so it changed nothing. Check the “Patient Side Scribe” folder in your home folder.",
         unexpectedItems:
           "Nothing was deleted. The recording’s folder holds items that the app did not create. Move them somewhere else, then try again.",
         partlyDeleted:
-          "The app could not delete everything. Check the folder permissions, then unlock the recording and try again.",
+          "The app could not delete everything. Check the folder permissions, then try again.",
         storage:
           "The app could not read the visits folder. Check the folder permissions, then try again.",
       },
       successes: {
-        locked: "Recording locked.",
+        closed: "Recording closed.",
         deleted: "Recording deleted.",
       },
     },
     transcription: {
       heading: "Transcript of this recording",
       about:
-        "The app encrypts the transcript and saves it with this recording. If the recording locks before the transcript is ready, transcription stops. Playing the recording keeps it unlocked.",
+        "The app encrypts the transcript and saves it with this recording. Transcription continues if the library locks itself. It stops if you lock the library, start recording, or quit the app.",
+      stopsOnClose: "It also stops if you close this older recording.",
       spoken: "Language spoken in the visit",
       wrongLanguage: "If you choose the wrong language, the text can come out translated.",
       languages: { auto: "Detect English or Spanish", en: "English", es: "Spanish" },
@@ -526,15 +669,13 @@ export const messages: Record<Language, Messages> = {
       heading: "Grabar una consulta",
       about:
         "La aplicación pide el permiso de todos antes de cada grabación. La grabación se queda en esta computadora, en una carpeta cifrada.",
+      blocked: "Para poder grabar, primero complete el paso en «Sus grabaciones», más abajo.",
       open: "Grabar una consulta…",
       openAnother: "Grabar otra consulta…",
       title: "Antes de grabar",
       notice:
         "El micrófono está apagado. Se enciende cuando usted elige «Iniciar grabación» y sigue encendido hasta que la detenga.",
-      passphraseHeading: "1. Elija una frase de contraseña",
-      lossWarning:
-        "Necesita esta frase de contraseña para abrir la grabación. La aplicación no la guarda ni puede restablecerla.",
-      askHeading: "2. Pregunte a todos",
+      askHeading: "Pregunte a todos",
       ask: "Pregunte en voz alta a cada persona, incluido su profesional de salud. Incluya a quienes participen por teléfono o por video.",
       suggestion: "Puede decir:",
       script:
@@ -546,7 +687,8 @@ export const messages: Record<Language, Messages> = {
       declined: "Eligió no grabar. No se grabó ni se guardó nada.",
       startErrors: {
         alreadyRecording: "Ya hay una grabación en curso.",
-        passphraseTooShort: "Use al menos 12 caracteres en la frase de contraseña.",
+        libraryNotReady:
+          "La biblioteca no está lista, así que no se inició ninguna grabación. Revise «Sus grabaciones», más abajo.",
         notPending:
           "Esa solicitud ya no está activa, así que no se inició ninguna grabación. Abra la solicitud de nuevo.",
         notAcknowledged:
@@ -596,19 +738,106 @@ export const messages: Record<Language, Messages> = {
       },
       askAgain:
         "La grabación no se reanuda sola. Para grabar otra vez, primero pregunte de nuevo a todos.",
-      saved: (length) =>
-        `Se guardaron ${length} de audio, cifrados con su frase de contraseña.`,
+      saved: (length) => `Se guardaron ${length} de audio cifrado.`,
       consentRecord: (time, promptVersion) =>
         `Confirmó el permiso de todos el ${time}. Versión de la solicitud: ${promptVersion}.`,
       folder: "Carpeta:",
       inLibrary: "Puede reproducirla o eliminarla más abajo, en «Sus grabaciones».",
     },
+    key: {
+      setupTitle: "Configure su biblioteca",
+      setupAbout:
+        "Elija una sola frase de contraseña para abrir todas sus grabaciones nuevas. Para empezar a grabar no la necesita.",
+      showCode: "Continuar",
+      codeTitle: "Anote su código de recuperación",
+      codeAbout:
+        "Si olvida su frase de contraseña, con este código puede elegir otra. Anótelo en papel y guárdelo en un lugar seguro. La aplicación solo lo muestra durante la configuración y no lo guarda.",
+      lossWarning:
+        "Si pierde la frase de contraseña y también este código, nadie podrá abrir sus grabaciones nunca más.",
+      code: "Código de recuperación",
+      codeHint: "Puede omitir los guiones y usar minúsculas.",
+      written: "Ya lo anoté",
+      cancelSetup: "Cancelar configuración",
+      checkTitle: "Escriba el código que anotó",
+      finish: "Terminar configuración",
+      showAgain: "Mostrar el código otra vez",
+      unlockTitle: "Desbloquee su biblioteca",
+      passphrase: "Frase de contraseña de la biblioteca",
+      unlock: "Desbloquear biblioteca",
+      forgot: "Olvidé mi frase de contraseña…",
+      unlockedAbout:
+        "Su biblioteca está desbloqueada. Si en 5 minutos no reproduce una grabación ni usa los controles de reproducción, se bloquea sola. Si usted la bloquea, la transcripción se detiene.",
+      lock: "Bloquear biblioteca",
+      resetTitle: "Elija una nueva frase de contraseña",
+      resetAbout:
+        "Use su código de recuperación. Sus grabaciones no cambian y el código sigue sirviendo.",
+      reset: "Guardar nueva frase",
+      cancel: "Cancelar",
+      states: {
+        visitsNeedKey:
+          "Algunas grabaciones necesitan archivos de clave que faltan, o no se puede saber qué necesitan. Para protegerlas, la aplicación no creará otra biblioteca. Copie de su copia de seguridad todos los archivos que empiezan con «library-» a la carpeta «Patient Side Scribe». Si no necesita esas grabaciones, elimínelas más abajo.",
+        repairable:
+          "Falta un archivo de clave de la biblioteca. Para reemplazarlo, use su código de recuperación. También puede copiar de su copia de seguridad todos los archivos que empiezan con «library-» a la carpeta «Patient Side Scribe».",
+        readOnly:
+          "Falta el archivo de recuperación. Puede abrir sus grabaciones, pero no hacer nuevas. Copie de su copia de seguridad el archivo que termina en «-recovery.age» a la carpeta «Patient Side Scribe».",
+        incomplete:
+          "Faltan archivos de clave de la biblioteca. Copie de su copia de seguridad todos los archivos que empiezan con «library-» a la carpeta «Patient Side Scribe».",
+        mismatched:
+          "Los archivos de clave de la biblioteca están dañados o no corresponden entre sí. No se modificó nada. El archivo README explica cómo resolverlo.",
+      },
+      tasks: {
+        starting: "Creando su código de recuperación…",
+        creating: "Creando su biblioteca…",
+        unlocking: "Comprobando la frase de contraseña…",
+        locking: "Bloqueando la biblioteca…",
+        resetting: "Comprobando el código y guardando la nueva frase de contraseña…",
+      },
+      errors: {
+        mismatch: "Las frases de contraseña no coinciden. Escriba ambas de nuevo.",
+        setupNotConfirmed:
+          "La computadora no pudo confirmar que se guardó la biblioteca. Antes de grabar, desbloquéela con su nueva frase de contraseña para comprobarlo.",
+        recording: "Mientras la aplicación graba, la biblioteca permanece bloqueada.",
+        busy: "La aplicación todavía está comprobando otra frase de contraseña o código. Inténtelo de nuevo en un momento.",
+        locked: "La biblioteca se bloqueó antes de terminar la comprobación. Inténtelo de nuevo.",
+        passphraseTooShort:
+          "Use al menos 12 caracteres. Escriba ambas frases de contraseña de nuevo.",
+        wrongCode:
+          "No es el código que mostró la aplicación. Revise lo que anotó e inténtelo de nuevo.",
+        noSetup:
+          "La configuración terminó, así que ese código no sirve. Empiece de nuevo para obtener otro.",
+        notSetUp: "Los archivos de clave de la biblioteca ya no están.",
+        alreadySetUp: "Ya existe una biblioteca. No se modificó.",
+        visitsNeedKey:
+          "Algunas grabaciones necesitan una biblioteca anterior, así que no se creó otra.",
+        cannotUnlock:
+          "La biblioteca no se desbloqueó. Revise lo que escribió e inténtelo de nuevo. Si es correcto, es posible que un archivo de clave esté dañado.",
+        unreadable:
+          "Un archivo de clave de la biblioteca está dañado. No se modificó nada. El archivo README explica cómo resolverlo.",
+        incomplete: "Falta un archivo de clave de la biblioteca. No se modificó nada.",
+        mismatched:
+          "Los archivos de clave de la biblioteca no corresponden entre sí. No grabe hasta resolverlo. El archivo README explica cómo.",
+        inUse:
+          "Otra ventana de la aplicación está usando la biblioteca. Inténtelo de nuevo en un momento.",
+        unsafeLocation:
+          "Hay un enlace o un elemento inesperado en el lugar de la biblioteca, así que no se modificó nada. Revise la carpeta «Patient Side Scribe» de su carpeta de inicio.",
+        notConfirmed:
+          "La computadora no pudo confirmar que se guardó la nueva frase de contraseña. Pruebe primero la nueva. Si no funciona, use la anterior.",
+        storage:
+          "No se pudieron leer o guardar los archivos de clave de la biblioteca. Revise el espacio libre y los permisos de la carpeta e inténtelo de nuevo.",
+      },
+      successes: {
+        created: "Su biblioteca está lista. Ya puede grabar.",
+        setupCanceled: "Configuración cancelada. Ese código ya no sirve.",
+        unlocked: "Biblioteca desbloqueada.",
+        locked: "Biblioteca bloqueada.",
+        lockedItself: "La biblioteca se bloqueó sola.",
+        reset: "Nueva frase de contraseña guardada. Úsela para desbloquear su biblioteca.",
+      },
+    },
     library: {
       heading: "Sus grabaciones",
-      about:
-        "Cada grabación necesita la frase de contraseña que usted eligió para ella. Solo una puede estar desbloqueada a la vez. Se bloquea sola a los 5 minutos si no la reproduce ni usa los controles de reproducción.",
       estimates:
-        "Mientras una grabación está bloqueada, su fecha y duración son estimaciones según las fechas y los nombres de los archivos. Pueden ser incorrectas.",
+        "Mientras una grabación está cerrada, su fecha y duración son estimaciones según las fechas y los nombres de los archivos. Pueden ser incorrectas.",
       empty: "No hay grabaciones en la carpeta de consultas.",
       refresh: "Actualizar la lista",
       skipped: (count) =>
@@ -621,11 +850,15 @@ export const messages: Record<Language, Messages> = {
       noAudioFiles: "No se encontraron archivos de audio",
       noEndFile:
         "Falta el archivo que marca el final. Es posible que la grabación esté incompleta.",
+      ownPassphrase: "Esta grabación anterior tiene su propia frase de contraseña.",
+      unknownKey:
+        "No se puede abrir esta grabación. El archivo de su clave falta, está dañado o es de una versión más nueva de la aplicación.",
+      open: "Abrir",
       choose: "Desbloquear…",
       passphrase: "Frase de contraseña de esta grabación",
       unlock: "Desbloquear",
       cancel: "Cancelar",
-      unlocking: "Comprobando la frase de contraseña…",
+      opening: "Abriendo la grabación…",
       endings: {
         stopped: "Usted detuvo esta grabación.",
         interrupted: "Esta grabación se interrumpió.",
@@ -655,45 +888,52 @@ export const messages: Record<Language, Messages> = {
       unreadablePart: (from, until) =>
         `La reproducción se detuvo. El audio de ${from} a ${until} falta o está dañado.`,
       skipTo: (time) => `Saltar a ${time} y reproducir`,
-      lock: "Bloquear la grabación",
+      close: "Cerrar la grabación",
       delete: "Eliminar la grabación…",
       deleteTitle: "¿Eliminar esta grabación?",
       deleteWarning: (time, length) =>
         `Se eliminarán la grabación del ${time} (${length}) y su transcripción. No se puede deshacer. Las copias de seguridad y las copias hechas por otros programas no se eliminan.`,
+      deleteLocked: "Eliminar sin abrir…",
+      deleteLockedTitle: "¿Eliminar sin abrir?",
+      deleteLockedWarning: (about, length) =>
+        `${about}. ${length}. La aplicación no ha abierto esta grabación, así que revise que sea la correcta. También se elimina su transcripción. No se puede deshacer. Las copias de seguridad y las copias hechas por otros programas no se eliminan.`,
       keep: "Conservar la grabación",
       confirmDelete: "Eliminar la grabación",
       deleting: "Eliminando la grabación…",
       errors: {
-        recording: "Las grabaciones permanecen bloqueadas mientras la aplicación graba.",
+        recording: "Mientras la aplicación graba, las grabaciones permanecen cerradas.",
         busy: "La aplicación todavía está comprobando otra frase de contraseña. Inténtelo de nuevo en un momento.",
         locked:
-          "La grabación se bloqueó. Escriba su frase de contraseña para desbloquearla de nuevo.",
+          "La grabación se bloqueó. Para abrirla otra vez, desbloquéela.",
         cannotUnlock:
           "La grabación no se desbloqueó. Revise la frase de contraseña e inténtelo de nuevo. Si la frase es correcta, es posible que el archivo de la clave esté dañado.",
+        otherLibrary:
+          "La grabación no se abrió. Es de otra biblioteca o el archivo de su clave está dañado. No se modificó nada.",
         unreadable:
-          "La grabación está dañada, está incompleta o es de otra versión de la aplicación. No se modificó nada. El archivo README explica cómo quitar su carpeta.",
+          "La grabación está dañada, está incompleta o es de otra versión de la aplicación. No se modificó nada.",
         notFound:
           "La grabación ya no está en la carpeta de consultas. Actualice la lista.",
         inUse:
-          "Otra ventana de esta aplicación está grabando o mostrando esta consulta. Ciérrela primero.",
+          "La grabación está en uso. Cancele su transcripción o cierre la otra ventana de la aplicación que la tiene abierta.",
         unsafeLocation:
           "La aplicación encontró un enlace o un elemento inesperado en el lugar de la grabación y no modificó nada. Revise la carpeta «Patient Side Scribe» de su carpeta de inicio.",
         unexpectedItems:
           "No se eliminó nada. La carpeta de la grabación contiene elementos que la aplicación no creó. Muévalos a otro lugar e inténtelo de nuevo.",
         partlyDeleted:
-          "La aplicación no pudo eliminar todo. Revise los permisos de la carpeta, desbloquee la grabación e inténtelo de nuevo.",
+          "La aplicación no pudo eliminar todo. Revise los permisos de la carpeta e inténtelo de nuevo.",
         storage:
           "La aplicación no pudo leer la carpeta de consultas. Revise los permisos de la carpeta e inténtelo de nuevo.",
       },
       successes: {
-        locked: "Grabación bloqueada.",
+        closed: "Grabación cerrada.",
         deleted: "Grabación eliminada.",
       },
     },
     transcription: {
       heading: "Transcripción de la grabación",
       about:
-        "La transcripción se guarda cifrada junto con la grabación. Si la grabación se bloquea antes de que esté lista, la transcripción se detiene. Mientras la reproduce, sigue desbloqueada.",
+        "La transcripción se guarda cifrada junto con la grabación. Si la biblioteca se bloquea sola, la transcripción continúa. Si usted bloquea la biblioteca, empieza a grabar o cierra la aplicación, se detiene.",
+      stopsOnClose: "Si cierra esta grabación anterior, también se detiene.",
       spoken: "Idioma que se habló en la consulta",
       wrongLanguage: "Si elige el idioma equivocado, el texto puede salir traducido.",
       languages: { auto: "Detectar inglés o español", en: "Inglés", es: "Español" },

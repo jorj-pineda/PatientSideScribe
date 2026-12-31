@@ -49,7 +49,7 @@ export type SavedTranscript =
 export const startTranscription = (visitId: string, language: SpokenLanguage) =>
   invoke<void>("start_transcription", { visitId, language });
 
-/** `null` if nothing was started since the visit was unlocked. */
+/** `null` if this visit has no transcription that is running or has just ended. */
 export const transcriptionStatus = (visitId: string) =>
   invoke<TranscriptionStatus | null>("transcription_status", { visitId });
 

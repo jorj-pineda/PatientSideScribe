@@ -10,12 +10,13 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use age::{pq, secrecy::SecretString};
+use age::{pq, secrecy::SecretString, DecryptError, Decryptor};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     private_files::{
-        decrypt_with_passphrase, entry_is, read_limited, PathError, UnlockError, VISITS,
+        decrypt_with_passphrase, entry_is, find_folder, parse_identity, read_limited, ChangeLock,
+        PathError, UnlockError, VISITS,
     },
     recording::Interruption,
     transcript_file::{SavedTranscript, Transcript},
@@ -37,6 +38,12 @@ pub const MAX_SEGMENTS: u32 = 999_999;
 /// Finder adds this to folders people look at. It describes only that folder.
 const FINDER_FILE: &str = ".DS_Store";
 
+/// How age marks a file that is locked with a key like the library's.
+const LIBRARY_STANZA: &str = "mlkem768x25519";
+
+#[cfg(windows)]
+const ERROR_LOCK_VIOLATION: i32 = 33;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LibraryError {
@@ -44,9 +51,11 @@ pub enum LibraryError {
     Recording,
     /// Another passphrase is still being checked.
     Busy,
-    /// The visit is not unlocked, or was locked again in the meantime.
+    /// The library or the visit is locked, or was locked in the meantime.
     Locked,
     CannotUnlock,
+    /// The visit was recorded with another library's key.
+    OtherLibrary,
     Unreadable,
     NotFound,
     /// Another copy of the app is recording or showing this visit.
@@ -88,6 +97,13 @@ impl From<UnlockError> for LibraryError {
 #[serde(try_from = "String")]
 pub struct VisitId(String);
 
+#[cfg(test)]
+impl VisitDetails {
+    pub fn playable(&self) -> bool {
+        self.playable
+    }
+}
+
 impl VisitId {
     pub fn as_str(&self) -> &str {
         &self.0
@@ -104,6 +120,119 @@ impl TryFrom<String> for VisitId {
     }
 }
 
+/// What opens a visit, judged from the outside of `key.age`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VisitKey {
+    Library,
+    /// Versions 1 and 2, each with its own passphrase.
+    Passphrase,
+    /// Missing, damaged, or from another version of the app.
+    Unknown,
+}
+
+/// The locked contents of `key.age`.
+#[derive(Clone)]
+pub struct LockedKey(Vec<u8>);
+
+impl LockedKey {
+    pub fn kind(&self) -> VisitKey {
+        match Decryptor::new(self.0.as_slice()) {
+            Ok(file) if file.is_scrypt() => VisitKey::Passphrase,
+            Ok(file) if file.has_recipient_stanza_tag(LIBRARY_STANZA) == Some(true) => {
+                VisitKey::Library
+            }
+            _ => VisitKey::Unknown,
+        }
+    }
+
+    pub fn open_with_passphrase(
+        &self,
+        passphrase: SecretString,
+    ) -> Result<pq::Identity, LibraryError> {
+        let key = decrypt_with_passphrase(passphrase, &self.0)?;
+        parse_identity(key).ok_or(LibraryError::Unreadable)
+    }
+
+    pub fn open_with_library(&self, library: &pq::Identity) -> Result<pq::Identity, LibraryError> {
+        let key = age::decrypt(library, &self.0).map_err(|error| match error {
+            DecryptError::NoMatchingKeys => LibraryError::OtherLibrary,
+            _ => LibraryError::Unreadable,
+        })?;
+        parse_identity(key).ok_or(LibraryError::Unreadable)
+    }
+}
+
+/// Visits that this app has open. Windows does not let anyone read a key file
+/// while it is locked, not even through a second handle in the same app.
+pub type Held = [(VisitId, VisitKey)];
+
+fn visit_key(folder: &Path) -> Result<VisitKey, LibraryError> {
+    let path = folder.join(KEY_FILE);
+    if !matches!(entry_is(&path, fs::Metadata::is_file), Ok(true)) {
+        return Ok(VisitKey::Unknown);
+    }
+    let bytes = File::open(path)
+        .and_then(|file| read_limited(&file, MAX_RECORD_BYTES))
+        .map_err(|error| match error.raw_os_error() {
+            #[cfg(windows)]
+            Some(ERROR_LOCK_VIOLATION) => LibraryError::InUse,
+            _ => LibraryError::Storage,
+        })?;
+    Ok(bytes.map_or(VisitKey::Unknown, |bytes| LockedKey(bytes).kind()))
+}
+
+/// Whether any visit would be lost for good if a new library key replaced a
+/// missing one. A folder counts unless its key is clearly locked with a
+/// passphrase. That includes renamed folders and damaged visits.
+pub fn need_a_library(home: &Path, held: &Held) -> Result<bool, LibraryError> {
+    let Some(visits) = find_folder(home, &VISITS)? else {
+        return Ok(false);
+    };
+    for entry in fs::read_dir(visits)? {
+        let entry = entry?;
+        let path = entry.path();
+        let id = visit_id(entry.file_name());
+        if !entry.file_type()?.is_dir() {
+            if id.is_some() {
+                return Ok(true);
+            }
+            continue;
+        }
+        if id.is_none() {
+            // Even a partial restore without key.age can contain visit data.
+            let mut found = false;
+            for file in fs::read_dir(&path)? {
+                if file?
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name != FINDER_FILE && is_ours(name))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                continue;
+            }
+        }
+        // A restored folder can reuse an open visit's ID. Prefer its current
+        // key unless Windows prevents reading our own locked file.
+        let key = match visit_key(&path) {
+            Err(LibraryError::InUse) => held
+                .iter()
+                .find(|(held, _)| Some(held) == id.as_ref())
+                .map(|(_, key)| *key)
+                .ok_or(LibraryError::InUse)?,
+            result => result?,
+        };
+        if key != VisitKey::Passphrase {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
@@ -117,6 +246,7 @@ pub struct Listing {
 #[serde(rename_all = "camelCase")]
 pub struct ListedVisit {
     id: VisitId,
+    key: VisitKey,
     /// When the key file was last changed, which is normally the start.
     file_date_unix_ms: Option<u64>,
     audio_files: u32,
@@ -125,12 +255,12 @@ pub struct ListedVisit {
 }
 
 /// Newest first, by file date.
-pub fn list(home: &Path) -> Result<Listing, LibraryError> {
+pub fn list(home: &Path, held: &Held) -> Result<Listing, LibraryError> {
     let mut listing = Listing {
         visits: Vec::new(),
         skipped: 0,
     };
-    let Some(visits) = find(home, &VISITS)? else {
+    let Some(visits) = find_folder(home, &VISITS)? else {
         return Ok(listing);
     };
     for entry in fs::read_dir(visits)? {
@@ -139,7 +269,7 @@ pub fn list(home: &Path) -> Result<Listing, LibraryError> {
             continue;
         };
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        match is_folder.then(|| inspect(id, &entry.path())) {
+        match is_folder.then(|| inspect(id, &entry.path(), held)) {
             Some(Ok(visit)) => listing.visits.push(visit),
             _ => listing.skipped += 1,
         }
@@ -154,15 +284,21 @@ fn visit_id(name: std::ffi::OsString) -> Option<VisitId> {
     VisitId::try_from(name.into_string().ok()?).ok()
 }
 
-fn inspect(id: VisitId, folder: &Path) -> io::Result<ListedVisit> {
+fn inspect(id: VisitId, folder: &Path, held: &Held) -> io::Result<ListedVisit> {
     let files = SavedFiles::find(folder)?;
     let file_date = fs::symlink_metadata(folder.join(KEY_FILE))
         .or_else(|_| fs::symlink_metadata(folder))
         .and_then(|metadata| metadata.modified())
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    let known = held.iter().find(|(held, _)| *held == id);
+    let key = known.map_or_else(
+        || visit_key(folder).unwrap_or(VisitKey::Unknown),
+        |(_, key)| *key,
+    );
     Ok(ListedVisit {
         id,
+        key,
         file_date_unix_ms: file_date.and_then(|age| u64::try_from(age.as_millis()).ok()),
         audio_files: files.audio.len() as u32,
         max_duration_ms: files.audio.len() as u64 * SEGMENT_SECONDS as u64 * 1000,
@@ -219,20 +355,8 @@ fn audio_number(name: &str) -> Option<u32> {
     ((1..=MAX_SEGMENTS).contains(&number) && name == audio_file(number)).then_some(number)
 }
 
-/// Walks down from `home` and refuses links on the way.
-fn find(home: &Path, folders: &[&str]) -> Result<Option<PathBuf>, PathError> {
-    let mut path = home.to_path_buf();
-    for folder in folders {
-        path.push(folder);
-        if !entry_is(&path, fs::Metadata::is_dir)? {
-            return Ok(None);
-        }
-    }
-    Ok(Some(path))
-}
-
 fn find_visit(home: &Path, id: &VisitId) -> Result<PathBuf, LibraryError> {
-    find(home, &[VISITS[0], VISITS[1], &id.0])?.ok_or(LibraryError::NotFound)
+    find_folder(home, &[VISITS[0], VISITS[1], &id.0])?.ok_or(LibraryError::NotFound)
 }
 
 /// How the recording ended, according to `end.age`.
@@ -250,6 +374,7 @@ pub enum Ending {
 #[serde(rename_all = "camelCase")]
 pub struct VisitDetails {
     pub id: VisitId,
+    pub key: VisitKey,
     confirmed_at_unix_ms: u64,
     prompt_version: String,
     ending: Ending,
@@ -285,27 +410,46 @@ pub struct UnlockedVisit {
     identity: pq::Identity,
     numbered_segments: bool,
     audio: Option<Audio>,
+    locked_key: LockedKey,
     /// Holds the exclusive lock described in `visit_folder`.
     key_file: File,
 }
 
-impl UnlockedVisit {
-    pub fn unlock(
-        home: &Path,
-        id: &VisitId,
-        passphrase: SecretString,
-    ) -> Result<Self, LibraryError> {
-        let folder = find_visit(home, id)?;
-        let key_file = open(&folder, KEY_FILE)?;
-        key_file.try_lock().map_err(|error| match error {
-            fs::TryLockError::WouldBlock => LibraryError::InUse,
-            fs::TryLockError::Error(_) => LibraryError::Storage,
-        })?;
+/// A visit that is still locked but that no one else can record, open, or
+/// delete until this is dropped.
+pub struct ClaimedVisit {
+    home: PathBuf,
+    id: VisitId,
+    locked_key: LockedKey,
+    key_file: File,
+}
+
+impl ClaimedVisit {
+    pub fn claim(home: &Path, id: &VisitId) -> Result<Self, LibraryError> {
+        let key_file = lock_key_file(&find_visit(home, id)?)?;
         let locked_key =
             read_limited(&key_file, MAX_RECORD_BYTES)?.ok_or(LibraryError::Unreadable)?;
-        let identity = parse_key(decrypt_with_passphrase(passphrase, &locked_key)?)
-            .ok_or(LibraryError::Unreadable)?;
+        Ok(Self {
+            home: home.to_path_buf(),
+            id: id.clone(),
+            locked_key: LockedKey(locked_key),
+            key_file,
+        })
+    }
 
+    pub fn locked_key(&self) -> &LockedKey {
+        &self.locked_key
+    }
+
+    /// `identity` is what the locked key held.
+    pub fn unlock(self, identity: pq::Identity) -> Result<UnlockedVisit, LibraryError> {
+        let Self {
+            home,
+            id,
+            locked_key,
+            key_file,
+        } = self;
+        let folder = find_visit(&home, &id)?;
         let bytes = decrypt(&folder, VISIT_FILE, MAX_RECORD_BYTES, &identity)?;
         let visit: VisitRecord =
             serde_json::from_slice(&bytes).map_err(|_| LibraryError::Unreadable)?;
@@ -313,9 +457,10 @@ impl UnlockedVisit {
         if found != (VISIT_FORMAT, PROFILE_ID, id.0.as_str()) {
             return Err(LibraryError::Unreadable);
         }
-        let numbered_segments = match visit.version {
-            1 => false,
-            VISIT_VERSION => true,
+        let key = locked_key.kind();
+        let numbered_segments = match (visit.version, key) {
+            (1, VisitKey::Passphrase) => false,
+            (2, VisitKey::Passphrase) | (VISIT_VERSION, VisitKey::Library) => true,
             _ => return Err(LibraryError::Unreadable),
         };
 
@@ -339,10 +484,11 @@ impl UnlockedVisit {
         };
         let end = end.flatten();
 
-        let mut visit = Self {
-            home: home.to_path_buf(),
+        let mut visit = UnlockedVisit {
+            home,
             details: VisitDetails {
                 id: id.clone(),
+                key,
                 confirmed_at_unix_ms: visit.consent.confirmed_at_unix_ms,
                 prompt_version: visit.consent.prompt_version.into(),
                 ending,
@@ -355,10 +501,17 @@ impl UnlockedVisit {
             identity,
             numbered_segments,
             audio: None,
+            locked_key,
             key_file,
         };
         visit.lay_out(&files.audio, end.as_ref());
         Ok(visit)
+    }
+}
+
+impl UnlockedVisit {
+    pub fn locked_key(&self) -> &LockedKey {
+        &self.locked_key
     }
 
     /// Works out the timeline from one readable segment, the last segment, and
@@ -512,43 +665,89 @@ impl UnlockedVisit {
         Ok(sync_folder(&folder)?)
     }
 
-    /// A folder may have been moved or restored since it was unlocked.
     fn unchanged_folder(&self) -> Result<PathBuf, LibraryError> {
-        let folder = find_visit(&self.home, &self.details.id)?;
-        let locked = same_file::Handle::from_file(self.key_file.try_clone()?)?;
-        let current = same_file::Handle::from_file(open(&folder, KEY_FILE)?)?;
-        if locked != current {
-            return Err(LibraryError::UnsafeLocation);
-        }
-        Ok(folder)
+        unchanged_folder(&self.home, &self.details.id, &self.key_file)
     }
 
-    /// Deletes the files the app wrote and then the empty folder. Deletes
-    /// nothing if the folder holds anything else.
     pub fn delete(self) -> Result<(), LibraryError> {
-        let folder = find_visit(&self.home, &self.details.id)?;
-        let mut files = SavedFiles::find(&folder)?;
-        if files.has_others {
-            return Err(LibraryError::UnexpectedItems);
-        }
-        self.unchanged_folder()?;
-        // The key goes last, so that a deletion that fails can be tried again.
-        files.ours.sort_by_key(|name| match name.as_str() {
-            KEY_FILE => 2,
-            VISIT_FILE => 1,
-            _ => 0,
-        });
-        files
-            .ours
-            .iter()
-            .try_for_each(|name| fs::remove_file(folder.join(name)))
-            .and_then(|()| {
-                drop(self.key_file);
-                // Fails if something else has appeared in the folder.
-                fs::remove_dir(&folder)
-            })
-            .map_err(|_| LibraryError::PartlyDeleted)
+        let original = same_file::Handle::from_path(self.unchanged_folder()?)?;
+        delete_files(&self.home, &self.details.id, Some(self.key_file), original)
     }
+}
+
+/// Deletes a visit without opening it, even if its key is missing or damaged.
+/// Refuses while anyone records, plays, or transcribes it, in this app or in
+/// another copy of it.
+pub fn delete_locked(home: &Path, id: &VisitId) -> Result<(), LibraryError> {
+    let original = same_file::Handle::from_path(find_visit(home, id)?)?;
+    // Without a key file there is nothing else to show that a recording is
+    // just being created.
+    let _change = ChangeLock::acquire(home)?.ok_or(LibraryError::InUse)?;
+    let folder = find_visit(home, id)?;
+    let has_key = entry_is(&folder.join(KEY_FILE), fs::Metadata::is_file)?;
+    let key_file = has_key.then(|| lock_key_file(&folder)).transpose()?;
+    delete_files(home, id, key_file, original)
+}
+
+/// A folder may have been moved or restored since its key file was locked.
+fn unchanged_folder(home: &Path, id: &VisitId, key_file: &File) -> Result<PathBuf, LibraryError> {
+    let folder = find_visit(home, id)?;
+    let locked = same_file::Handle::from_file(key_file.try_clone()?)?;
+    let current = same_file::Handle::from_file(open(&folder, KEY_FILE)?)?;
+    if locked != current {
+        return Err(LibraryError::UnsafeLocation);
+    }
+    Ok(folder)
+}
+
+/// Deletes the files the app wrote and then the empty folder. Deletes nothing
+/// if the folder holds anything else.
+fn delete_files(
+    home: &Path,
+    id: &VisitId,
+    key_file: Option<File>,
+    original: same_file::Handle,
+) -> Result<(), LibraryError> {
+    let folder = find_visit(home, id)?;
+    let mut files = SavedFiles::find(&folder)?;
+    if files.has_others {
+        return Err(LibraryError::UnexpectedItems);
+    }
+    if let Some(key_file) = &key_file {
+        unchanged_folder(home, id, key_file)?;
+    }
+    // A damaged visit may have no key file to identify it.
+    if same_file::Handle::from_path(find_visit(home, id)?)? != original
+        || (key_file.is_none() && entry_is(&folder.join(KEY_FILE), fs::Metadata::is_file)?)
+    {
+        return Err(LibraryError::UnsafeLocation);
+    }
+    drop(original);
+    // The key goes last, so that a deletion that fails can be tried again.
+    files.ours.sort_by_key(|name| match name.as_str() {
+        KEY_FILE => 2,
+        VISIT_FILE => 1,
+        _ => 0,
+    });
+    files
+        .ours
+        .iter()
+        .try_for_each(|name| fs::remove_file(folder.join(name)))
+        .and_then(|()| {
+            drop(key_file);
+            // Fails if something else has appeared in the folder.
+            fs::remove_dir(&folder)
+        })
+        .map_err(|_| LibraryError::PartlyDeleted)
+}
+
+fn lock_key_file(folder: &Path) -> Result<File, LibraryError> {
+    let key_file = open(folder, KEY_FILE)?;
+    key_file.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => LibraryError::InUse,
+        fs::TryLockError::Error(_) => LibraryError::Storage,
+    })?;
+    Ok(key_file)
 }
 
 fn open(folder: &Path, name: &str) -> Result<File, LibraryError> {
@@ -569,16 +768,6 @@ fn decrypt(
     age::decrypt(identity, &ciphertext).map_err(|_| LibraryError::Unreadable)
 }
 
-fn parse_key(bytes: Vec<u8>) -> Option<pq::Identity> {
-    // Wiped when dropped, unlike a plain string.
-    let key = SecretString::from(String::from_utf8(bytes).ok()?);
-    age::secrecy::ExposeSecret::expose_secret(&key)
-        .lines()
-        .find(|line| !line.starts_with('#'))?
-        .parse()
-        .ok()
-}
-
 /// Synthetic visits for tests, written without the recorder.
 #[cfg(test)]
 pub mod synthetic {
@@ -588,6 +777,7 @@ pub mod synthetic {
     use serde_json::{json, Value};
 
     use super::*;
+    use crate::{library_key::synthetic::LIBRARY, visit_folder::numbered_wav};
 
     pub const PASSPHRASE: &str = "pretend hiccup diary";
     pub const RATE: u32 = 1000;
@@ -647,21 +837,35 @@ pub mod synthetic {
         })
     }
 
-    /// A key with little scrypt work, to keep the tests fast.
     pub struct Writer {
         pub folder: PathBuf,
         recipient: pq::Recipient,
     }
 
     impl Writer {
+        /// A version 1 visit. Its key takes little scrypt work, to keep the
+        /// tests fast.
         pub fn new(home: &Path, id: &str) -> Self {
+            let mut passphrase = scrypt::Recipient::new(PASSPHRASE.into());
+            passphrase.set_work_factor(1);
+            Self::locked_with(home, id, &passphrase)
+        }
+
+        /// A visit from this version, before it has audio.
+        pub fn for_library(home: &Path, id: &str, library: &pq::Recipient) -> Self {
+            let writer = Self::locked_with(home, id, library);
+            let mut record = visit_json(id);
+            record["version"] = json!(3);
+            writer.json(VISIT_FILE, &record);
+            writer
+        }
+
+        fn locked_with(home: &Path, id: &str, recipient: &impl age::Recipient) -> Self {
             let folder = folder(home, id);
             fs::create_dir_all(&folder).unwrap();
             let identity = pq::Identity::generate();
-            let mut passphrase = scrypt::Recipient::new(PASSPHRASE.into());
-            passphrase.set_work_factor(1);
             let key = format!("# synthetic\n{}\n", identity.to_string().expose_secret());
-            let locked = age::encrypt(&passphrase, key.as_bytes()).unwrap();
+            let locked = age::encrypt(recipient, key.as_bytes()).unwrap();
             fs::write(folder.join(KEY_FILE), locked).unwrap();
             let writer = Self {
                 folder,
@@ -687,12 +891,37 @@ pub mod synthetic {
         }
     }
 
-    /// A finished visit with 12 seconds in three parts.
+    /// Like `save`, but locked with a library key.
+    pub fn save_with(home: &Path, id: &str, library: &pq::Recipient) -> Writer {
+        let writer = Writer::for_library(home, id, library);
+        for (index, part) in speech(12_000).chunks(5 * RATE as usize).enumerate() {
+            let number = index as u32 + 1;
+            writer.write(
+                &audio_file(number),
+                &numbered_wav(number, RATE, part).unwrap(),
+            );
+        }
+        writer.json(END_FILE, &end_json(id, 3, 12_000));
+        writer
+    }
+
+    /// A finished version 1 visit with 12 seconds in three parts.
     pub fn save(home: &Path, id: &str) -> Writer {
         let writer = Writer::new(home, id);
         writer.audio(&speech(12_000));
         writer.json(END_FILE, &end_json(id, 3, 12_000));
         writer
+    }
+
+    /// Opens a visit with whichever synthetic secret it needs.
+    pub fn unlock(home: &Path, name: &str) -> Result<UnlockedVisit, LibraryError> {
+        let claimed = ClaimedVisit::claim(home, &id(name))?;
+        let locked = claimed.locked_key();
+        let identity = match locked.kind() {
+            VisitKey::Library => locked.open_with_library(&LIBRARY.identity)?,
+            _ => locked.open_with_passphrase(PASSPHRASE.into())?,
+        };
+        claimed.unlock(identity)
     }
 
     /// Every file in a visit's folder with its bytes. Leaves out the key, which
@@ -726,13 +955,10 @@ mod tests {
     use crate::{
         consent::confirmed_receipt,
         faults::{Effect, Fault, Stage},
+        library_key::synthetic::{LIBRARY, OTHER_LIBRARY},
         transcript_file::tests::{synthetic_transcript, transcript_json},
         visit_folder::{Summary, VisitFolder},
     };
-
-    fn unlock(home: &Path, name: &str) -> Result<UnlockedVisit, LibraryError> {
-        UnlockedVisit::unlock(home, &id(name), PASSPHRASE.into())
-    }
 
     fn saved_home() -> (TempDir, Writer) {
         let home = tempdir().unwrap();
@@ -764,40 +990,195 @@ mod tests {
         found
     }
 
-    /// `fixtures/synthetic-recording` came from the recorder at commit c06195f.
+    /// The recorder wrote `fixtures/synthetic-recording` in versions 1 and 2, at
+    /// commits c06195f and 0ac1849.
     #[test]
-    fn opens_and_deletes_a_visit_from_the_first_recording_version() {
-        const RECORDED: &str = "9a6cc69d83fb2c276aa5a073c2a8f860";
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../fixtures/synthetic-recording")
-            .join(RECORDED);
-        let home = tempdir().unwrap();
-        let copy = folder(home.path(), RECORDED);
-        fs::create_dir_all(&copy).unwrap();
-        for entry in fs::read_dir(fixture).unwrap() {
-            let entry = entry.unwrap();
-            fs::copy(entry.path(), copy.join(entry.file_name())).unwrap();
+    fn opens_and_deletes_visits_from_before_the_library_key() {
+        for recorded in [
+            "9a6cc69d83fb2c276aa5a073c2a8f860",
+            "036e201aff58654b824f547cff83dd6c",
+        ] {
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../fixtures/synthetic-recording")
+                .join(recorded);
+            let home = tempdir().unwrap();
+            LIBRARY.install(home.path());
+            let copy = folder(home.path(), recorded);
+            fs::create_dir_all(&copy).unwrap();
+            for entry in fs::read_dir(fixture).unwrap() {
+                let entry = entry.unwrap();
+                fs::copy(entry.path(), copy.join(entry.file_name())).unwrap();
+            }
+
+            let claimed = ClaimedVisit::claim(home.path(), &id(recorded)).unwrap();
+            let with_library = claimed.locked_key().open_with_library(&LIBRARY.identity);
+            assert!(with_library.is_err());
+            drop(claimed);
+            let visit = unlock(home.path(), recorded).unwrap();
+            let details = visit.details();
+            assert_eq!(details.key, VisitKey::Passphrase);
+            assert_eq!(details.ending, Ending::Stopped);
+            assert_eq!((details.duration_ms, details.missing_parts), (7000, 0));
+            assert!(details.playable && !details.mismatched);
+            assert_eq!(details.prompt_version, "recording-1");
+            let audio = [visit.read_from(0).unwrap(), visit.read_from(5000).unwrap()].concat();
+            assert_eq!(audio, speech(7000));
+
+            visit.delete().unwrap();
+            assert!(!copy.exists());
+            assert!(copy.parent().unwrap().exists());
         }
+    }
 
-        let visit = unlock(home.path(), RECORDED).unwrap();
-        let details = visit.details();
-        assert_eq!(details.ending, Ending::Stopped);
-        assert_eq!((details.duration_ms, details.missing_parts), (7000, 0));
-        assert!(details.playable && !details.mismatched);
-        assert_eq!(details.prompt_version, "recording-1");
-        let audio = [visit.read_from(0).unwrap(), visit.read_from(5000).unwrap()].concat();
-        assert_eq!(audio, speech(7000));
+    #[test]
+    fn a_visit_opens_only_with_its_own_library_and_version() {
+        let home = tempdir().unwrap();
+        save_with(home.path(), ID, &OTHER_LIBRARY.identity.to_public());
+        let opened = unlock(home.path(), ID).err();
+        assert_eq!(opened, Some(LibraryError::OtherLibrary));
 
-        visit.delete().unwrap();
-        assert!(!copy.exists());
-        assert!(copy.parent().unwrap().exists());
+        // The record inside has to agree with how the key is locked.
+        let library = LIBRARY.identity.to_public();
+        for (writer, versions) in [
+            (save(home.path(), OTHER_ID), [3, 4]),
+            (save_with(home.path(), ID, &library), [2, 4]),
+        ] {
+            let name = writer.folder.file_name().unwrap().to_str().unwrap();
+            assert!(unlock(home.path(), name).is_ok());
+            for version in versions {
+                let mut record = visit_json(name);
+                record["version"] = json!(version);
+                writer.json(VISIT_FILE, &record);
+                let opened = unlock(home.path(), name).err();
+                assert_eq!(opened, Some(LibraryError::Unreadable), "{version}");
+            }
+        }
+    }
+
+    #[test]
+    fn setup_checks_the_restored_key_even_when_the_id_is_still_open() {
+        let home = tempdir().unwrap();
+        save_with(home.path(), ID, &LIBRARY.identity.to_public());
+        let held = [(id(ID), VisitKey::Passphrase)];
+        assert!(need_a_library(home.path(), &held).unwrap());
+    }
+
+    #[test]
+    fn deletes_a_visit_that_will_not_unlock() {
+        let public = LIBRARY.identity.to_public();
+        let spoil: [&dyn Fn(&Path); 6] = [
+            &|_| {},
+            &|key| damage(key),
+            &|key| fs::write(key, "").unwrap(),
+            &|key| fs::write(key, [0; 2 * MAX_RECORD_BYTES as usize]).unwrap(),
+            &|key| fs::remove_file(key).unwrap(),
+            &|key| fs::rename(key, key.with_file_name("key.age.partial")).unwrap(),
+        ];
+        for (index, spoil) in spoil.iter().enumerate() {
+            for library_visit in [false, true] {
+                let home = tempdir().unwrap();
+                let writer = if library_visit {
+                    save_with(home.path(), ID, &public)
+                } else {
+                    save(home.path(), ID)
+                };
+                save(home.path(), OTHER_ID);
+                spoil(&writer.folder.join(KEY_FILE));
+                delete_locked(home.path(), &id(ID)).unwrap();
+                assert!(!writer.folder.exists(), "{index}");
+                assert!(unlock(home.path(), OTHER_ID).is_ok());
+                let again = delete_locked(home.path(), &id(ID));
+                assert_eq!(again, Err(LibraryError::NotFound));
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_to_delete_a_replacement_even_without_a_key_file() {
+        let (home, writer) = saved_home();
+        let home = home.path();
+        fs::remove_file(writer.folder.join(KEY_FILE)).unwrap();
+        let original = same_file::Handle::from_path(&writer.folder).unwrap();
+        fs::rename(&writer.folder, home.join("moved")).unwrap();
+        fs::create_dir(&writer.folder).unwrap();
+        let replacement = writer.folder.join(VISIT_FILE);
+        fs::write(&replacement, "replacement").unwrap();
+        assert_eq!(
+            delete_files(home, &id(ID), None, original),
+            Err(LibraryError::UnsafeLocation)
+        );
+        assert!(replacement.exists());
+    }
+
+    #[test]
+    fn deleting_a_locked_visit_keeps_every_safeguard() {
+        let (home, writer) = saved_home();
+        let home = home.path();
+        let refuses = |error: LibraryError, what: &str| {
+            let before = files(&writer.folder);
+            assert_eq!(delete_locked(home, &id(ID)), Err(error), "{what}");
+            assert!(files(&writer.folder) == before, "{what}");
+        };
+        let visit = unlock(home, ID).unwrap();
+        refuses(LibraryError::InUse, "open");
+        drop(visit);
+
+        let notes = writer.folder.join("notes.txt");
+        fs::write(&notes, "mine").unwrap();
+        refuses(LibraryError::UnexpectedItems, "notes");
+        // Also when there is no key to lock.
+        let key = writer.folder.join(KEY_FILE);
+        let moved = home.join("moved.age");
+        fs::rename(&key, &moved).unwrap();
+        refuses(LibraryError::UnexpectedItems, "notes without a key");
+        fs::remove_file(notes).unwrap();
+        fs::create_dir(&key).unwrap();
+        refuses(LibraryError::UnsafeLocation, "folder as key");
+        fs::remove_dir(&key).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            symlink(&moved, &key).unwrap();
+            refuses(LibraryError::UnsafeLocation, "linked key");
+            fs::remove_file(&key).unwrap();
+            fs::rename(&moved, &key).unwrap();
+            let elsewhere = home.join("elsewhere");
+            fs::rename(&writer.folder, &elsewhere).unwrap();
+            symlink(&elsewhere, &writer.folder).unwrap();
+            let before = files(&elsewhere);
+            let deleted = delete_locked(home, &id(ID));
+            assert_eq!(deleted, Err(LibraryError::UnsafeLocation));
+            assert!(files(&elsewhere) == before);
+            assert!(elsewhere.join(KEY_FILE).exists());
+        }
+    }
+
+    #[test]
+    fn does_not_delete_a_visit_while_it_is_recorded() {
+        let home = tempdir().unwrap();
+        let library = LIBRARY.identity.to_public();
+        let mut recording =
+            VisitFolder::create(home.path(), &library, &confirmed_receipt()).unwrap();
+        let name = recording.path().file_name().unwrap().to_str().unwrap();
+        let id = id(name);
+        let deleted = delete_locked(home.path(), &id);
+        assert_eq!(deleted, Err(LibraryError::InUse));
+        recording.write_segment(RATE, &speech(300)).unwrap();
+        assert!(recording.has_audio());
+        drop(recording);
+        delete_locked(home.path(), &id).unwrap();
     }
 
     #[test]
     fn reads_what_the_current_recorder_writes_but_not_while_it_records() {
         let home = tempdir().unwrap();
-        let mut recording =
-            VisitFolder::create(home.path(), PASSPHRASE.into(), &confirmed_receipt()).unwrap();
+        let mut recording = VisitFolder::create(
+            home.path(),
+            &LIBRARY.identity.to_public(),
+            &confirmed_receipt(),
+        )
+        .unwrap();
         recording.write_segment(RATE, &speech(5000)).unwrap();
         recording.write_segment(RATE, &speech(300)).unwrap();
         let name = recording.path().file_name().unwrap().to_str().unwrap();
@@ -816,6 +1197,7 @@ mod tests {
             serde_json::to_value(visit.details()).unwrap(),
             json!({
                 "id": name,
+                "key": "library",
                 "confirmedAtUnixMs": 1_900_000_000_000_u64,
                 "promptVersion": "recording-1",
                 "ending": { "kind": "interrupted", "reason": "deviceLost" },
@@ -838,8 +1220,12 @@ mod tests {
     fn rejects_swapped_and_duplicated_full_segments_with_or_without_an_end_record() {
         for finished in [true, false] {
             let home = tempdir().unwrap();
-            let mut recording =
-                VisitFolder::create(home.path(), PASSPHRASE.into(), &confirmed_receipt()).unwrap();
+            let mut recording = VisitFolder::create(
+                home.path(),
+                &LIBRARY.identity.to_public(),
+                &confirmed_receipt(),
+            )
+            .unwrap();
             let folder = recording.path().to_owned();
             let name = folder.file_name().unwrap().to_str().unwrap();
             for value in 1..=4 {
@@ -902,10 +1288,10 @@ mod tests {
             visits: vec![],
             skipped: 0,
         };
-        assert_eq!(list(home.path()), Ok(empty));
+        assert_eq!(list(home.path(), &[]), Ok(empty));
 
         let older = save(home.path(), OTHER_ID);
-        let newer = Writer::new(home.path(), ID);
+        let newer = Writer::for_library(home.path(), ID, &LIBRARY.identity.to_public());
         newer.audio(&speech(5000));
         let date = |writer: &Writer, seconds| {
             let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
@@ -922,11 +1308,12 @@ mod tests {
         fs::write(visits.join("a".repeat(32)), "not a folder").unwrap();
 
         assert_eq!(
-            serde_json::to_value(list(home.path()).unwrap()).unwrap(),
+            serde_json::to_value(list(home.path(), &[]).unwrap()).unwrap(),
             json!({
                 "visits": [
                     {
                         "id": ID,
+                        "key": "library",
                         "fileDateUnixMs": 2_000_000,
                         "audioFiles": 1,
                         "maxDurationMs": 5000,
@@ -934,6 +1321,7 @@ mod tests {
                     },
                     {
                         "id": OTHER_ID,
+                        "key": "passphrase",
                         "fileDateUnixMs": 1_000_000,
                         "audioFiles": 3,
                         "maxDurationMs": 15_000,
@@ -970,8 +1358,11 @@ mod tests {
     fn a_wrong_passphrase_or_a_missing_visit_changes_nothing() {
         let (home, _) = saved_home();
         let before = walk(home.path());
-        let wrong = UnlockedVisit::unlock(home.path(), &id(ID), "pretend hiccup diarY".into());
+        let claimed = ClaimedVisit::claim(home.path(), &id(ID)).unwrap();
+        let wrong = claimed.locked_key();
+        let wrong = wrong.open_with_passphrase("pretend hiccup diarY".into());
         assert_eq!(wrong.err(), Some(LibraryError::CannotUnlock));
+        drop(claimed);
         assert_eq!(
             unlock(home.path(), OTHER_ID).err(),
             Some(LibraryError::NotFound)
@@ -1373,7 +1764,7 @@ mod tests {
                 Some(LibraryError::UnsafeLocation),
                 "{level}"
             );
-            let listed = list(home.path());
+            let listed = list(home.path(), &[]);
             assert!(
                 listed
                     .as_ref()
@@ -1393,6 +1784,7 @@ mod tests {
     #[ignore = "writes files for a manual check"]
     fn write_synthetic_visits_for_a_manual_check() {
         let home = PathBuf::from(std::env::var_os("SYNTHETIC_HOME").unwrap());
+        LIBRARY.install(&home);
         // A quiet 440 Hz tone, about -40 dBFS.
         const RATE: usize = 48_000;
         let tone = |seconds: usize| -> Vec<i16> {
@@ -1405,7 +1797,8 @@ mod tests {
         };
         let save = |seconds: usize, end: Option<Option<Interruption>>| {
             let mut visit =
-                VisitFolder::create(&home, PASSPHRASE.into(), &confirmed_receipt()).unwrap();
+                VisitFolder::create(&home, &LIBRARY.identity.to_public(), &confirmed_receipt())
+                    .unwrap();
             for part in tone(seconds).chunks(SEGMENT_SECONDS * RATE) {
                 visit.write_segment(RATE as u32, part).unwrap();
             }

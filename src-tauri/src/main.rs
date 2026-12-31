@@ -4,6 +4,7 @@ mod consent;
 #[cfg(test)]
 mod faults;
 mod library;
+mod library_key;
 mod microphone;
 mod models;
 mod playback;
@@ -11,6 +12,7 @@ mod private_files;
 mod recording;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod recording_indicator;
+mod recovery_code;
 mod sample_copy;
 mod saved_visits;
 mod speaker;
@@ -25,8 +27,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use age::secrecy::{ExposeSecret, SecretString};
 use consent::{AttemptId, Confirmation, ConsentPrompt};
-use library::Library;
+use library::{Library, LibraryView};
+use library_key::KeyError;
 use microphone::SystemMicrophone;
 use models::{ModelError, ModelStore};
 use playback::Playback;
@@ -79,10 +83,18 @@ fn main() -> tauri::Result<()> {
             start_recording,
             stop_recording,
             recording_status,
+            library_status,
+            begin_library_setup,
+            finish_library_setup,
+            cancel_library_setup,
+            unlock_library,
+            lock_library,
+            reset_library_passphrase,
             list_visits,
-            unlock_visit,
-            lock_visit,
+            open_visit,
+            close_visit,
             delete_visit,
+            delete_locked_visit,
             play_visit,
             pause_visit,
             seek_visit,
@@ -121,9 +133,12 @@ fn end_all<R: Runtime>(app: &impl Manager<R>, reason: Interruption) {
 
 #[tauri::command]
 fn begin_recording_consent(
+    app: AppHandle,
     recorder: State<'_, Recorder>,
     library: State<'_, Library>,
 ) -> Result<ConsentPrompt, StartError> {
+    // Found out before the patient asks everyone. `start_recording` checks again.
+    library_key::recording_key(&recording_home(&app)?).map_err(|_| StartError::LibraryNotReady)?;
     // The prompt covers the pause button.
     library.pause();
     recorder.begin_consent()
@@ -141,16 +156,17 @@ fn start_recording(
     library: State<'_, Library>,
     models: State<'_, ModelStore>,
     confirmation: Confirmation,
-    passphrase: String,
 ) -> Result<(), StartError> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|_| StartError::Consent(consent::ConsentError::Unavailable))?;
-    recorder.start(home, &confirmation, passphrase.into(), || {
+    recorder.start(recording_home(&app)?, &confirmation, || {
         library.lock();
         models.interrupt(ModelError::Recording);
     })
+}
+
+fn recording_home(app: &AppHandle) -> Result<PathBuf, StartError> {
+    app.path()
+        .home_dir()
+        .map_err(|_| StartError::Consent(consent::ConsentError::Unavailable))
 }
 
 // Off the main thread because closing a device can take a moment.
@@ -180,34 +196,118 @@ fn recording_status(_app: AppHandle, recorder: State<'_, Recorder>) -> Recording
 
 // The library commands wait for disks, passphrase checks, and audio devices.
 #[tauri::command(async)]
-fn list_visits(app: AppHandle, recorder: State<'_, Recorder>) -> Result<Listing, LibraryError> {
-    if recorder.is_active() {
-        return Err(LibraryError::Recording);
-    }
-    let home = app.path().home_dir().map_err(|_| LibraryError::Storage)?;
-    saved_visits::list(&home)
+fn library_status(app: AppHandle, library: State<'_, Library>) -> Result<LibraryView, KeyError> {
+    library.view(&key_home(&app)?)
+}
+
+/// Returns the recovery code, which the patient has to see once. Rust keeps it
+/// in memory only until the setup ends.
+#[tauri::command(async)]
+fn begin_library_setup(
+    app: AppHandle,
+    library: State<'_, Library>,
+    passphrase: String,
+) -> Result<String, KeyError> {
+    let code = library.begin_setup(&key_home(&app)?, passphrase.into())?;
+    Ok(code.expose_secret().into())
 }
 
 #[tauri::command(async)]
-fn unlock_visit(
+fn finish_library_setup(
+    app: AppHandle,
+    library: State<'_, Library>,
+    code: String,
+) -> Result<(), KeyError> {
+    let code = SecretString::from(code);
+    library.finish_setup(&key_home(&app)?, code.expose_secret())
+}
+
+#[tauri::command(async)]
+fn cancel_library_setup(library: State<'_, Library>) {
+    library.cancel_setup();
+}
+
+#[tauri::command(async)]
+fn unlock_library(
+    app: AppHandle,
+    recorder: State<'_, Recorder>,
+    library: State<'_, Library>,
+    passphrase: String,
+) -> Result<(), KeyError> {
+    library.unlock(&key_home(&app)?, passphrase.into(), || recorder.is_active())
+}
+
+#[tauri::command(async)]
+fn lock_library(library: State<'_, Library>) {
+    library.lock();
+}
+
+#[tauri::command(async)]
+fn reset_library_passphrase(
+    app: AppHandle,
+    recorder: State<'_, Recorder>,
+    library: State<'_, Library>,
+    code: String,
+    passphrase: String,
+) -> Result<(), KeyError> {
+    library.reset_passphrase(&key_home(&app)?, code.into(), passphrase.into(), || {
+        recorder.is_active()
+    })
+}
+
+fn key_home(app: &AppHandle) -> Result<PathBuf, KeyError> {
+    app.path().home_dir().map_err(|_| KeyError::Storage)
+}
+
+fn visits_home(app: &AppHandle) -> Result<PathBuf, LibraryError> {
+    app.path().home_dir().map_err(|_| LibraryError::Storage)
+}
+
+#[tauri::command(async)]
+fn list_visits(
+    app: AppHandle,
+    recorder: State<'_, Recorder>,
+    library: State<'_, Library>,
+) -> Result<Listing, LibraryError> {
+    if recorder.is_active() {
+        return Err(LibraryError::Recording);
+    }
+    library.list(&visits_home(&app)?)
+}
+
+/// Only visits from before the library key come with a passphrase.
+#[tauri::command(async)]
+fn open_visit(
     app: AppHandle,
     recorder: State<'_, Recorder>,
     library: State<'_, Library>,
     visit_id: VisitId,
-    passphrase: String,
+    passphrase: Option<String>,
 ) -> Result<VisitDetails, LibraryError> {
-    let home = app.path().home_dir().map_err(|_| LibraryError::Storage)?;
-    library.unlock(&home, &visit_id, passphrase.into(), || recorder.is_active())
+    let passphrase = passphrase.map(SecretString::from);
+    library.open(&visits_home(&app)?, &visit_id, passphrase, || {
+        recorder.is_active()
+    })
 }
 
 #[tauri::command(async)]
-fn lock_visit(library: State<'_, Library>) {
-    library.lock();
+fn close_visit(library: State<'_, Library>) {
+    library.close();
 }
 
 #[tauri::command(async)]
 fn delete_visit(library: State<'_, Library>, visit_id: VisitId) -> Result<(), LibraryError> {
     library.delete(&visit_id)
+}
+
+#[tauri::command(async)]
+fn delete_locked_visit(
+    app: AppHandle,
+    recorder: State<'_, Recorder>,
+    library: State<'_, Library>,
+    visit_id: VisitId,
+) -> Result<(), LibraryError> {
+    library.delete_locked(&visits_home(&app)?, &visit_id, || recorder.is_active())
 }
 
 #[tauri::command(async)]
@@ -268,7 +368,7 @@ fn transcription_status(
 fn cancel_transcription(
     library: State<'_, Library>,
     visit_id: VisitId,
-) -> Result<Option<transcription::Status>, LibraryError> {
+) -> Option<transcription::Status> {
     library.cancel_transcription(&visit_id)
 }
 
