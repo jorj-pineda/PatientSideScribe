@@ -212,7 +212,7 @@ canceling or failing at any stage loses no audio.
 - [x] Fail CI if the macOS or Windows build gains a network client or a Tauri
       network plugin. Check the dependencies built for each platform, because
       `Cargo.lock` also lists clients that these builds do not use.
-- [ ] Bundle WebView2 in the Windows installer so setup works offline.
+- [x] Bundle WebView2 in the Windows installer so setup works offline.
 - [ ] Search for unencrypted audio and transcript text in app folders, temporary
       files, and logs after recording, transcription, a crash, and deletion.
 - [ ] Get outside review of the consent wording and the transcript warning in
