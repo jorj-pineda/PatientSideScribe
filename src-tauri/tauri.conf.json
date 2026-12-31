@@ -33,7 +33,11 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "bundleVCRuntime": true
+    },
     "macOS": {
+      "signingIdentity": "-",
       "entitlements": "Entitlements.plist",
       "minimumSystemVersion": "11.0"
     }

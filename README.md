@@ -67,6 +67,33 @@ Cargo does not rebuild whisper.cpp for a flag change alone.
 To see the features in your build, run
 `cargo test --manifest-path src-tauri/Cargo.toml --test whisper_native -- --nocapture`.
 
+## Install a test build
+
+CI builds release installers for Apple silicon Macs and 64-bit Windows on
+pushes to `main`. To request installers, select **Run workflow** on the CI page
+or start a pull request title with `[installers]` before opening it or pushing
+another commit.
+
+Use these installers only for made-up visits. Both systems may warn you because
+the installers lack a trusted developer signature. Only bypass a warning after
+you verify the source of the build.
+
+1. Sign in to GitHub and open a successful push to `main` on the
+   [CI page](https://github.com/jorj-pineda/PatientSideScribe/actions/workflows/ci.yml).
+   For a test branch, use only a run you requested and verify the repository,
+   branch and commit before downloading.
+2. Under **Artifacts**, download the `.dmg` file for a Mac or the `.exe` file for
+   Windows. GitHub deletes these files after 90 days.
+
+On a Mac, open the `.dmg` file and drag the app to **Applications**. Open the app
+and close the warning. Then open **System Settings > Privacy & Security**, select
+**Open Anyway**, and confirm. macOS may ask for microphone permission again
+after you install a newer test build.
+
+On Windows, open the `.exe` file. If SmartScreen appears, select **More info** and
+then **Run anyway**. The app installs for the current user only. Setup downloads
+Microsoft's WebView2 component if the computer does not have it.
+
 ## Set up your library
 
 Do this once, before your first recording.
