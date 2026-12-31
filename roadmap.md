@@ -168,8 +168,9 @@ Synthetic tests passed on a MacBook Pro (M1 Pro, macOS 26.7.3) and in
 at `81f7cca`. Only the Mac had its wake request verified with the operating system.
 
 Turbo [misses the targets](models/screen/turbo-status.md) in both languages.
-Two short examples exposed errors in mixed and overlapping speech. Scored sets,
-across-room recordings on both computers, and the 8 GB benchmark remain open.
+The [two-voice screen](models/screen/mixed.md) measured mixed speech and
+overlap outside the app. Across-room recordings on both computers and the
+8 GB benchmark remain open.
 
 - [x] Run one transcription job at a time, with the key for that visit only. Keep
       the computer awake while it runs. The idle lock must not stop it. Locking
