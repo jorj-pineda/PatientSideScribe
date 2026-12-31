@@ -68,7 +68,7 @@ const cases = [
     start: "Transcribir",
     again: "Transcribir de nuevo",
     cancel: "Cancelar transcripción",
-    loading: "Comprobando y cargando el modelo…",
+    loading: "Verificando y cargando el modelo…",
     transcribing: "Transcribiendo. Puede tardar.",
     progress: "Avance",
     done: "Transcripción guardada.",

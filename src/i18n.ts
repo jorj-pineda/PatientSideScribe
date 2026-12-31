@@ -345,7 +345,7 @@ export const messages: Record<Language, Messages> = {
       unlock: "Unlock library",
       forgot: "I forgot my passphrase…",
       unlockedAbout:
-        "Your library is unlocked. It locks itself after 5 minutes unless you play a recording, use its playback controls, or read its transcript. If you lock it yourself, transcription stops.",
+        "The library locks after 5 minutes without playback, use of playback controls, or transcript activity. Locking it yourself stops transcription.",
       lock: "Lock library",
       resetTitle: "Choose a new passphrase",
       resetAbout:
@@ -707,17 +707,17 @@ export const messages: Record<Language, Messages> = {
     key: {
       setupTitle: "Configure su biblioteca",
       setupAbout:
-        "Elija una sola frase de contraseña para abrir todas sus grabaciones nuevas. Para empezar a grabar no la necesita.",
-      newPassphrase: "Nueva frase de contraseña",
+        "Elija una sola contraseña para abrir todas sus grabaciones nuevas. No la necesita para grabar.",
+      newPassphrase: "Nueva contraseña",
       passphraseHint:
         "Use al menos 12 caracteres. Varias palabras sin relación entre sí funcionan bien.",
-      repeatPassphrase: "Repita la frase de contraseña",
+      repeatPassphrase: "Repita la contraseña",
       showCode: "Continuar",
       codeTitle: "Anote su código de recuperación",
       codeAbout:
-        "Si olvida su frase de contraseña, con este código puede elegir otra. Anótelo en papel y guárdelo en un lugar seguro. La aplicación solo lo muestra durante la configuración y no lo guarda.",
+        "Si olvida su contraseña, con este código puede elegir otra. Anótelo en papel y guárdelo en un lugar seguro. La aplicación solo lo muestra durante la configuración y no lo guarda.",
       lossWarning:
-        "Si pierde la frase de contraseña y también este código, nadie podrá abrir sus grabaciones nunca más.",
+        "Si pierde la contraseña y también este código, nadie podrá abrir sus grabaciones nunca más.",
       code: "Código de recuperación",
       codeHint: "Puede omitir los guiones y usar minúsculas.",
       written: "Ya lo anoté",
@@ -726,47 +726,47 @@ export const messages: Record<Language, Messages> = {
       finish: "Terminar configuración",
       showAgain: "Mostrar el código otra vez",
       unlockTitle: "Desbloquee su biblioteca",
-      passphrase: "Frase de contraseña de la biblioteca",
+      passphrase: "Contraseña de la biblioteca",
       unlock: "Desbloquear biblioteca",
-      forgot: "Olvidé mi frase de contraseña…",
+      forgot: "Olvidé mi contraseña…",
       unlockedAbout:
-        "Su biblioteca está desbloqueada. Si en 5 minutos no reproduce una grabación, no usa los controles de reproducción ni lee una transcripción, se bloquea sola. Si usted la bloquea, la transcripción se detiene.",
+        "Si no reproduce una grabación, ni usa los controles de reproducción ni lee una transcripción, la biblioteca se bloquea sola a los 5 minutos. Si usted la bloquea, la transcripción se detiene.",
       lock: "Bloquear biblioteca",
-      resetTitle: "Elija una nueva frase de contraseña",
+      resetTitle: "Elija una nueva contraseña",
       resetAbout:
         "Use su código de recuperación. Sus grabaciones no cambian y el código sigue sirviendo.",
-      reset: "Guardar nueva frase",
+      reset: "Guardar nueva contraseña",
       cancel: "Cancelar",
       states: {
         visitsNeedKey:
-          "Algunas grabaciones necesitan archivos de clave que faltan, o no se puede saber qué necesitan. Para protegerlas, la aplicación no creará otra biblioteca. Copie de su copia de seguridad todos los archivos que empiezan con “library-” a la carpeta “Patient Side Scribe”. Si no necesita esas grabaciones, elimínelas más abajo.",
+          "Algunas grabaciones necesitan archivos de clave que faltan, o no se puede saber qué necesitan. Para protegerlas, la aplicación no creará otra biblioteca. Copie de su respaldo todos los archivos que empiezan con “library-” a la carpeta “Patient Side Scribe”. Si no necesita esas grabaciones, elimínelas más abajo.",
         repairable:
-          "Falta un archivo de clave de la biblioteca. Para reemplazarlo, use su código de recuperación. También puede copiar de su copia de seguridad todos los archivos que empiezan con “library-” a la carpeta “Patient Side Scribe”.",
+          "Falta un archivo de clave de la biblioteca. Para reemplazarlo, use su código de recuperación. También puede copiar de su respaldo todos los archivos que empiezan con “library-” a la carpeta “Patient Side Scribe”.",
         readOnly:
-          "Falta el archivo de recuperación. Puede abrir sus grabaciones, pero no hacer nuevas. Copie de su copia de seguridad el archivo que termina en “-recovery.age” a la carpeta “Patient Side Scribe”.",
+          "Falta el archivo de recuperación. Puede abrir sus grabaciones, pero no hacer nuevas. Copie de su respaldo el archivo que termina en “-recovery.age” a la carpeta “Patient Side Scribe”.",
         incomplete:
-          "Faltan archivos de clave de la biblioteca. Copie de su copia de seguridad todos los archivos que empiezan con “library-” a la carpeta “Patient Side Scribe”.",
+          "Faltan archivos de clave de la biblioteca. Copie de su respaldo todos los archivos que empiezan con “library-” a la carpeta “Patient Side Scribe”.",
         mismatched:
           "Los archivos de clave de la biblioteca están dañados o no corresponden entre sí. No se modificó nada. El archivo README explica cómo resolverlo.",
       },
       tasks: {
         starting: "Creando su código de recuperación…",
         creating: "Creando su biblioteca…",
-        unlocking: "Comprobando la frase de contraseña…",
+        unlocking: "Verificando la contraseña…",
         locking: "Bloqueando la biblioteca…",
-        resetting: "Comprobando el código y guardando la nueva frase de contraseña…",
+        resetting: "Verificando el código y guardando la nueva contraseña…",
       },
       errors: {
-        mismatch: "Las frases de contraseña no coinciden. Escriba ambas de nuevo.",
+        mismatch: "Las contraseñas no coinciden. Escriba ambas de nuevo.",
         setupNotConfirmed:
-          "La computadora no pudo confirmar que se guardó la biblioteca. Antes de grabar, desbloquéela con su nueva frase de contraseña para comprobarlo.",
+          "La computadora no pudo confirmar que se guardó la biblioteca. Antes de grabar, desbloquéela con su nueva contraseña para verificarlo.",
         recording: "Mientras la aplicación graba, la biblioteca permanece bloqueada.",
-        busy: "La aplicación todavía está comprobando otra frase de contraseña o código. Inténtelo de nuevo en un momento.",
-        locked: "La biblioteca se bloqueó antes de terminar la comprobación. Inténtelo de nuevo.",
+        busy: "La aplicación todavía está verificando otra contraseña o código. Intente de nuevo en un momento.",
+        locked: "La biblioteca se bloqueó antes de terminar la verificación. Intente de nuevo.",
         passphraseTooShort:
-          "Use al menos 12 caracteres. Escriba ambas frases de contraseña de nuevo.",
+          "Use al menos 12 caracteres. Escriba ambas contraseñas de nuevo.",
         wrongCode:
-          "No es el código que mostró la aplicación. Revise lo que anotó e inténtelo de nuevo.",
+          "No es el código que mostró la aplicación. Revise lo que anotó e intente de nuevo.",
         noSetup:
           "La configuración terminó, así que ese código no sirve. Empiece de nuevo para obtener otro.",
         notSetUp: "Los archivos de clave de la biblioteca ya no están.",
@@ -774,20 +774,20 @@ export const messages: Record<Language, Messages> = {
         visitsNeedKey:
           "Algunas grabaciones necesitan una biblioteca anterior, así que no se creó otra.",
         cannotUnlock:
-          "La biblioteca no se desbloqueó. Revise lo que escribió e inténtelo de nuevo. Si es correcto, es posible que un archivo de clave esté dañado.",
+          "La biblioteca no se desbloqueó. Revise lo que escribió e intente de nuevo. Si es correcto, es posible que un archivo de clave esté dañado.",
         unreadable:
           "Un archivo de clave de la biblioteca está dañado. No se modificó nada. El archivo README explica cómo resolverlo.",
         incomplete: "Falta un archivo de clave de la biblioteca. No se modificó nada.",
         mismatched:
           "Los archivos de clave de la biblioteca no corresponden entre sí. No grabe hasta resolverlo. El archivo README explica cómo.",
         inUse:
-          "Otra ventana de la aplicación está usando la biblioteca. Inténtelo de nuevo en un momento.",
+          "Otra ventana de la aplicación está usando la biblioteca. Intente de nuevo en un momento.",
         unsafeLocation:
           "Hay un enlace o un elemento inesperado en el lugar de la biblioteca, así que no se modificó nada. Revise la carpeta “Patient Side Scribe” de su carpeta de inicio.",
         notConfirmed:
-          "La computadora no pudo confirmar que se guardó la nueva frase de contraseña. Pruebe primero la nueva. Si no funciona, use la anterior.",
+          "La computadora no pudo confirmar que se guardó la nueva contraseña. Pruebe primero la nueva. Si no funciona, use la anterior.",
         storage:
-          "No se pudieron leer o guardar los archivos de clave de la biblioteca. Revise el espacio libre y los permisos de la carpeta e inténtelo de nuevo.",
+          "No se pudieron leer o guardar los archivos de clave de la biblioteca. Revise el espacio libre y los permisos de la carpeta e intente de nuevo.",
       },
       successes: {
         created: "Su biblioteca está lista. Ya puede grabar.",
@@ -795,7 +795,7 @@ export const messages: Record<Language, Messages> = {
         unlocked: "Biblioteca desbloqueada.",
         locked: "Biblioteca bloqueada.",
         lockedItself: "La biblioteca se bloqueó sola.",
-        reset: "Nueva frase de contraseña guardada. Úsela para desbloquear su biblioteca.",
+        reset: "Nueva contraseña guardada. Úsela para desbloquear su biblioteca.",
       },
     },
     library: {
@@ -814,12 +814,12 @@ export const messages: Record<Language, Messages> = {
       noAudioFiles: "No se encontraron archivos de audio",
       noEndFile:
         "Falta el archivo que marca el final. Es posible que la grabación esté incompleta.",
-      ownPassphrase: "Esta grabación anterior tiene su propia frase de contraseña.",
+      ownPassphrase: "Esta grabación anterior tiene su propia contraseña.",
       unknownKey:
         "No se puede abrir esta grabación. El archivo de su clave falta, está dañado o es de una versión más nueva de la aplicación.",
       open: "Abrir",
       choose: "Desbloquear…",
-      passphrase: "Frase de contraseña de esta grabación",
+      passphrase: "Contraseña de esta grabación",
       unlock: "Desbloquear",
       cancel: "Cancelar",
       opening: "Abriendo la grabación…",
@@ -856,21 +856,21 @@ export const messages: Record<Language, Messages> = {
       delete: "Eliminar la grabación…",
       deleteTitle: "¿Eliminar esta grabación?",
       deleteWarning: (time, length) =>
-        `Se eliminarán la grabación del ${time} (${length}) y su transcripción. No se puede deshacer. Las copias de seguridad y las copias hechas por otros programas no se eliminan.`,
+        `Se eliminarán la grabación del ${time} (${length}) y su transcripción. No se puede deshacer. Los respaldos y las copias hechas por otros programas no se eliminan.`,
       deleteLocked: "Eliminar sin abrir…",
       deleteLockedTitle: "¿Eliminar sin abrir?",
       deleteLockedWarning: (about, length) =>
-        `${about}. ${length}. La aplicación no ha abierto esta grabación, así que revise que sea la correcta. También se elimina su transcripción. No se puede deshacer. Las copias de seguridad y las copias hechas por otros programas no se eliminan.`,
+        `${about}. ${length}. La aplicación no ha abierto esta grabación, así que revise que sea la correcta. También se elimina su transcripción. No se puede deshacer. Los respaldos y las copias hechas por otros programas no se eliminan.`,
       keep: "Conservar la grabación",
       confirmDelete: "Eliminar la grabación",
       deleting: "Eliminando la grabación…",
       errors: {
         recording: "Mientras la aplicación graba, las grabaciones permanecen cerradas.",
-        busy: "La aplicación todavía está comprobando otra frase de contraseña. Inténtelo de nuevo en un momento.",
+        busy: "La aplicación todavía está verificando otra contraseña. Intente de nuevo en un momento.",
         locked:
           "La grabación se bloqueó. Para abrirla otra vez, desbloquéela.",
         cannotUnlock:
-          "La grabación no se desbloqueó. Revise la frase de contraseña e inténtelo de nuevo. Si la frase es correcta, es posible que el archivo de la clave esté dañado.",
+          "La grabación no se desbloqueó. Revise la contraseña e intente de nuevo. Si la contraseña es correcta, es posible que el archivo de la clave esté dañado.",
         otherLibrary:
           "La grabación no se abrió. Es de otra biblioteca o el archivo de su clave está dañado. No se modificó nada.",
         unreadable:
@@ -882,11 +882,11 @@ export const messages: Record<Language, Messages> = {
         unsafeLocation:
           "La aplicación encontró un enlace o un elemento inesperado en el lugar de la grabación y no modificó nada. Revise la carpeta “Patient Side Scribe” de su carpeta de inicio.",
         unexpectedItems:
-          "No se eliminó nada. La carpeta de la grabación contiene elementos que la aplicación no creó. Muévalos a otro lugar e inténtelo de nuevo.",
+          "No se eliminó nada. La carpeta de la grabación contiene elementos que la aplicación no creó. Muévalos a otro lugar e intente de nuevo.",
         partlyDeleted:
-          "La aplicación no pudo eliminar todo. Revise los permisos de la carpeta e inténtelo de nuevo.",
+          "La aplicación no pudo eliminar todo. Revise los permisos de la carpeta e intente de nuevo.",
         storage:
-          "La aplicación no pudo leer la carpeta de consultas. Revise los permisos de la carpeta e inténtelo de nuevo.",
+          "La aplicación no pudo leer la carpeta de consultas. Revise los permisos de la carpeta e intente de nuevo.",
       },
       successes: {
         closed: "Grabación cerrada.",
@@ -904,7 +904,7 @@ export const messages: Record<Language, Messages> = {
       start: "Transcribir",
       again: "Transcribir de nuevo",
       cancel: "Cancelar transcripción",
-      loading: "Comprobando y cargando el modelo…",
+      loading: "Verificando y cargando el modelo…",
       transcribing: "Transcribiendo. Puede tardar.",
       canceling: "Cancelando…",
       progress: "Avance",
@@ -941,22 +941,22 @@ export const messages: Record<Language, Messages> = {
           "La transcripción se detuvo porque la grabación se bloqueó. La grabación no cambió. Para intentarlo de nuevo, ábrala y transcríbala.",
         noAudio: "La grabación no tiene audio que la aplicación pueda leer.",
         outOfMemory:
-          "No hay suficiente memoria libre. Cierre otras aplicaciones e inténtelo de nuevo.",
-        failed: "La transcripción falló. La grabación no cambió. Inténtelo de nuevo.",
+          "No hay suficiente memoria libre. Cierre otras aplicaciones e intente de nuevo.",
+        failed: "La transcripción falló. La grabación no cambió. Intente de nuevo.",
         notSaved:
-          "No se pudo confirmar que se guardó la transcripción. La grabación no cambió. Revise el espacio libre y los permisos de la carpeta e inténtelo de nuevo.",
+          "No se pudo confirmar que se guardó la transcripción. La grabación no cambió. Revise el espacio libre y los permisos de la carpeta e intente de nuevo.",
         recording:
           "La transcripción se detuvo porque empezó otra grabación. Cuando termine de grabar, abra esta y transcríbala de nuevo.",
-        busy: "La aplicación todavía está usando el modelo. Inténtelo de nuevo en un momento.",
+        busy: "La aplicación todavía está usando el modelo. Intente de nuevo en un momento.",
         canceled:
           "Transcripción cancelada. La grabación no cambió. Puede transcribirla de nuevo cuando quiera.",
         notInstalled: "Primero importe el modelo en “Modelo de transcripción”.",
         changed:
-          "El modelo guardado está dañado o cambió. Reemplácelo en “Modelo de transcripción” e inténtelo de nuevo.",
+          "El modelo guardado está dañado o cambió. Reemplácelo en “Modelo de transcripción” e intente de nuevo.",
         unsafeLocation:
           "Hay un enlace o un elemento inesperado en el lugar del modelo. El archivo README explica dónde buscar.",
         storage:
-          "No se pudo leer la copia del modelo. Revise los permisos de la carpeta e inténtelo de nuevo.",
+          "No se pudo leer la copia del modelo. Revise los permisos de la carpeta e intente de nuevo.",
       },
     },
     model: {
@@ -967,19 +967,19 @@ export const messages: Record<Language, Messages> = {
       present: "Hay un modelo guardado. Compruebe que esté completo y sin cambios.",
       import: "Importar modelo…",
       replace: "Reemplazar modelo…",
-      verify: "Comprobar modelo",
+      verify: "Verificar modelo",
       cancel: "Cancelar",
       lookAgain: "Intentar de nuevo",
       tasks: {
-        importing: "Importando y comprobando el modelo. Puede tardar unos minutos.",
-        verifying: "Comprobando el modelo…",
+        importing: "Importando y verificando el modelo. Puede tardar unos minutos.",
+        verifying: "Verificando el modelo…",
       },
       errors: {
         recording:
-          "La grabación tiene prioridad, así que se detuvo el trabajo con el modelo. Cuando termine de grabar, inténtelo de nuevo.",
-        busy: "La aplicación todavía está trabajando con el modelo. Inténtelo de nuevo en un momento.",
+          "La grabación tiene prioridad, así que se detuvo el trabajo con el modelo. Cuando termine de grabar, intente de nuevo.",
+        busy: "La aplicación todavía está trabajando con el modelo. Intente de nuevo en un momento.",
         canceled: "Cancelado. No se modificó nada.",
-        pickerFailed: "No se pudo abrir la ventana para elegir el archivo. Inténtelo de nuevo.",
+        pickerFailed: "No se pudo abrir la ventana para elegir el archivo. Intente de nuevo.",
         notAFile: "Elija el archivo del modelo, no una carpeta ni un enlace. No se modificó nada.",
         sourceUnreadable:
           "No se pudo leer el archivo. Revise que siga ahí y que pueda abrirlo. No se modificó nada.",
@@ -990,11 +990,11 @@ export const messages: Record<Language, Messages> = {
         notInstalled: "El modelo ya no está en la computadora. Impórtelo de nuevo.",
         changed: "El modelo guardado está dañado o cambió. Antes de usarlo, reemplácelo.",
         diskFull:
-          "No hay suficiente espacio en el disco. Libere al menos 2 GB e inténtelo de nuevo.",
+          "No hay suficiente espacio en el disco. Libere al menos 2 GB e intente de nuevo.",
         unsafeLocation:
           "Hay un enlace o un elemento inesperado en el lugar del modelo, así que no se modificó nada. El archivo README explica dónde buscar.",
         storage:
-          "No se pudo leer o guardar la copia del modelo. Revise los permisos de la carpeta e inténtelo de nuevo.",
+          "No se pudo leer o guardar la copia del modelo. Revise los permisos de la carpeta e intente de nuevo.",
       },
       successes: {
         imported: "Modelo importado. Está completo y sin cambios.",
@@ -1005,11 +1005,11 @@ export const messages: Record<Language, Messages> = {
       heading: "Modelo para detectar voces simultáneas (opcional)",
       about:
         "Marca los momentos en que se pueden escuchar varias voces a la vez. Descargue model.onnx (6 MB) desde el enlace del README e impórtelo aquí. La aplicación guarda una copia.",
-      tasks: { importing: "Importando y comprobando el modelo…" },
+      tasks: { importing: "Importando y verificando el modelo…" },
       errors: {
         wrongFile:
           "No es el archivo correcto o está dañado. Elija el archivo model.onnx del enlace en el README. No se modificó nada.",
-        diskFull: "No hay suficiente espacio en el disco. Libere espacio e inténtelo de nuevo.",
+        diskFull: "No hay suficiente espacio en el disco. Libere espacio e intente de nuevo.",
       },
     },
   },
