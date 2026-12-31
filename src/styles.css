@@ -7,7 +7,6 @@
   --border: #d5dcdb;
   --accent: #0b6e69;
   --on-accent: #ffffff;
-  --patient: #8a3d12;
   --notice: #e0f0ee;
   --control-border: #788684;
   --danger: #a3261d;
@@ -30,7 +29,6 @@
     --border: #35403e;
     --accent: #72d0c8;
     --on-accent: #06302d;
-    --patient: #f3ae86;
     --notice: #17332f;
     --control-border: #7f8e8b;
     --danger: #ffb0a6;
@@ -74,6 +72,11 @@ ol {
   align-items: center;
   gap: 0.5rem;
   font-weight: 650;
+}
+
+.brand h1 {
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .brand img {
@@ -145,54 +148,48 @@ h2 {
   border-radius: 1rem;
 }
 
-.notice strong {
-  display: block;
-}
-
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 1rem;
 }
 
-.copy,
-:is(.copy, .panel) form fieldset,
-:is(.copy, .panel) dialog > div,
 .panel,
+.panel form fieldset,
+.panel dialog > div,
 .panel form {
   display: grid;
   gap: 1rem;
 }
 
-.copy,
 .panel,
-:is(.copy, .panel) dialog {
+.panel dialog {
   padding: 1rem 1.25rem;
 }
 
-:is(.copy, .panel) fieldset {
+.panel fieldset {
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-:is(.copy, .panel) .task:empty {
+.panel .task:empty {
   display: none;
 }
 
-:is(.copy, .panel) .message {
+.panel .message {
   padding-left: 0.75rem;
   border-left: 0.25rem solid var(--accent);
 }
 
-:is(.copy, .panel) .message.error {
+.panel .message.error {
   border-color: var(--danger);
   color: var(--danger);
 }
 
 .field input,
-:is(.copy, .panel) button {
+.panel button {
   min-height: 2.75rem;
   border: 1px solid var(--control-border);
   border-radius: 0.75rem;
@@ -206,7 +203,7 @@ h2 {
   color: var(--text);
 }
 
-:is(.copy, .panel) button {
+.panel button {
   justify-self: start;
   padding: 0.375rem 1rem;
   background: var(--surface);
@@ -214,23 +211,22 @@ h2 {
   font-weight: 600;
 }
 
-.copy button[type="submit"],
 .panel button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
 }
 
-:is(.copy, .panel) button.danger {
+.panel button.danger {
   border-color: var(--danger);
   color: var(--danger);
 }
 
-:is(.copy, .panel) button:disabled {
+.panel button:disabled {
   opacity: 0.6;
 }
 
-:is(.copy, .panel) :is(input, button, .message):focus-visible {
+.panel :is(input, button, .message):focus-visible {
   outline: 3px solid var(--text);
   outline-offset: 2px;
 }
@@ -245,12 +241,12 @@ h2 {
   gap: 0.75rem;
 }
 
-:is(.copy, .panel) dialog {
+.panel dialog {
   max-width: min(30rem, calc(100% - 2rem));
   color: var(--text);
 }
 
-:is(.copy, .panel) dialog::backdrop {
+.panel dialog::backdrop {
   background: rgb(0 0 0 / 50%);
 }
 
@@ -466,20 +462,8 @@ h2 {
   accent-color: var(--accent);
 }
 
-.details {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
-  gap: 1rem;
-  padding: 1rem 1.25rem;
-}
-
-.details dt,
 .secondary {
   color: var(--secondary);
-}
-
-.details dd {
-  font-weight: 600;
 }
 
 .transcript {
@@ -497,23 +481,6 @@ h2 {
 
 .transcript li + li {
   border-top: 1px solid var(--border);
-}
-
-.transcript time {
-  color: var(--secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.speaker {
-  font-weight: 650;
-}
-
-.speaker.clinician {
-  color: var(--accent);
-}
-
-.speaker.patient {
-  color: var(--patient);
 }
 
 .transcription {

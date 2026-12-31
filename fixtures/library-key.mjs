@@ -153,7 +153,6 @@ export async function checkLibraryKey(page) {
 
       const commands = {
         recording_status: () => ({ phase: "idle" }),
-        has_sample_copy: () => false,
         has_model: () => false,
         library_status() {
           if (window.statusError) throw window.statusError;
@@ -213,6 +212,9 @@ export async function checkLibraryKey(page) {
           if (window.openId !== visitId) throw "locked";
           return { state: "paused", positionMs: 0 };
         },
+        transcript_used({ visitId }) {
+          if (window.openId !== visitId) throw "locked";
+        },
         transcription_status: () => null,
         saved_transcript: () => ({
           state: "ready",
@@ -220,7 +222,7 @@ export async function checkLibraryKey(page) {
           entries: [{ kind: "speech", startMs: 0, endMs: 4000, text: " Imaginary words." }],
         }),
       };
-      const quiet = /status$|^has_|^list_|^saved_|_consent$/;
+      const quiet = /status$|^has_|^list_|^saved_|^transcript_used$|_consent$/;
       window.__TAURI_INTERNALS__ = {
         async invoke(command, args) {
           if (!quiet.test(command)) window.calls.push([command, args]);
@@ -343,6 +345,7 @@ export async function checkLibraryKey(page) {
     for (const index of [0, 1]) {
       await rows.nth(index).getByRole("button", { name: startsWithOpen }).click();
       await line.waitFor();
+      await line.dispatchEvent("wheel", { deltaY: 12, bubbles: true });
       await rows.nth(index).getByRole("button", { name: labels.play, exact: true }).waitFor();
     }
     await picture("open");

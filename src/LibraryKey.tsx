@@ -328,7 +328,7 @@ function WriteDown({
 }
 
 function NewPassphraseFields({ language }: { language: Language }) {
-  const text = messages[language].copy;
+  const text = messages[language].key;
   return (
     <>
       <PassphraseField

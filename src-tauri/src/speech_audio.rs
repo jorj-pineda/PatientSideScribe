@@ -338,7 +338,7 @@ mod tests {
     }
 
     fn delete(visit: Arc<UnlockedVisit>) {
-        Arc::into_inner(visit).unwrap().delete().unwrap();
+        Arc::into_inner(visit).unwrap().lock().delete().unwrap();
     }
 
     fn parts(home: &Path) -> Vec<Part> {

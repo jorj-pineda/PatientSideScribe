@@ -76,6 +76,8 @@ outputs for the speech-gated conditions if the gate accepts the clip.
 Otherwise score both gated conditions as empty and keep the ungated
 outputs for comparison.
 
+See [how Turbo compares with these targets and what is untested](turbo-status.md).
+
 See the [paired results and failure examples](results.md).
 
 See the [continuous visit and shorter prompt experiments](pauses.md).

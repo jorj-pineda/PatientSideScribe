@@ -141,9 +141,10 @@ mod tests {
     use crate::{
         library::Library,
         library_key::synthetic::{LIBRARY, PASSPHRASE as LIBRARY_PASSPHRASE},
-        models::{ModelError, ModelStore},
+        models::ModelStore,
         playback::{OutputStream, Source, Speaker},
         saved_visits::{synthetic::*, VisitId},
+        stay_awake::StayAwake,
         transcript_file::SavedTranscript,
         transcription::{Entry, Job, Status},
         visit_folder::{audio_file, numbered_wav},
@@ -209,11 +210,14 @@ mod tests {
         unlock();
         let start = |visit: &VisitId, language| {
             library.open(home, visit, None, || false).unwrap();
-            let task = models.begin(|| false).unwrap();
             let data = data.clone();
             let load = move |task: &Task| Whisper::load(task, &data);
             library
-                .transcribe(visit, |unlocked| Job::start(unlocked, task, language, load))
+                .transcribe(
+                    visit,
+                    || models.begin(|| false),
+                    |unlocked, task| Job::start(unlocked, task, language, StayAwake::begin, load),
+                )
                 .unwrap();
         };
         let status = |visit: &VisitId| library.transcription(visit).unwrap().unwrap();
@@ -281,10 +285,8 @@ mod tests {
         // The stopped run left the English transcript from before.
         saved(&visit, SpokenLanguage::English);
         library.delete(&visit).unwrap();
-        while models.begin(|| false).map(drop) == Err(ModelError::Busy) {
-            thread::sleep(Duration::from_millis(5));
-        }
-        println!("model released in {:?}", began.elapsed());
+        println!("deleted in {:?}", began.elapsed());
+        assert!(models.begin(|| false).is_ok(), "the model was still loaded");
         assert!(!folder(home, ID).exists());
     }
 }

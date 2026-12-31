@@ -11,7 +11,7 @@ an encrypted folder. One passphrase opens all your recordings, and a
 You can list, play, and delete recordings in the app.
 After you add the [model](#add-the-transcription-model), it can also
 [transcribe](#transcribe-a-recording) a recording on your computer, save the encrypted
-transcript, and play the recording from a line. It also shows one fictional visit. Recording, playback, and
+transcript, and play the recording from a line. Recording, playback, and
 transcription have been tested only with synthetic audio, so do not rely on the app for
 a real appointment.
 Version 0.1 will support macOS and Windows. Android and iPhone will come later
@@ -144,7 +144,8 @@ audio still waiting to be written.
 4. Select **Close recording** to go back to the list, or **Lock library** when you are done.
 
 The library also locks when you start recording, reload or close the window, or quit. It
-locks itself after 5 minutes without playback or use of the playback controls.
+locks itself after 5 minutes unless you play a recording, use the playback controls, or scroll,
+select, or use the keyboard in a transcript.
 Time the computer spends asleep counts. Locking removes the open recording and its
 transcript from the window and drops the key from memory.
 
@@ -177,6 +178,10 @@ the audio stay in the Rust side of the app, and the interface receives neither.
 ### Where recordings are stored
 
 Everything is in the `Patient Side Scribe` folder in your home folder.
+
+Early builds could also save an encrypted copy of a fictional visit in
+`visits/c2a9f4d7-1e38-4b6a-8f05-7d2b9e64c310`. The app no longer uses it. If you have that
+folder, you can delete it.
 
 | File | Contents |
 |---|---|
@@ -347,37 +352,23 @@ recording. The app then keeps only that recording's key, saves the finished tran
 encrypted, and shows none of its text until you unlock the library. The list under **Your recordings**
 shows the progress and lets you cancel.
 
+The app asks the computer not to fall asleep while it transcribes. Closing the lid or choosing
+Sleep still pauses the work. We checked the request on one Mac, and it has not run on Windows.
+
 Transcription stops if you lock the library, start a recording, or quit. For an older recording
 with its own passphrase, it also stops if you close that recording or open another. The app drops
-the recording's key at once. The model can take a few more seconds to finish its current step and
-free its memory. Until then, the app says that the model is in use. To retry, open the recording
-and select **Transcribe** again.
+the recording's key at once. The list says why it stopped until you try again or quit the app.
+To retry, open the recording and select **Transcribe** or **Transcribe again**.
+
+The model can take a few more seconds to finish its current step and free its memory. If you
+retry or delete the recording during that time, the app waits for the model first.
 
 Loading the model checks all 1.6 GB again and briefly holds two copies in memory.
 Expect the app to use almost 4 GB at that moment. We have not tested a computer
 with 8 GB.
 
-## Try the encrypted sample copy
-
-1. Under **Encrypted copy**, type a passphrase of at least 12 characters twice
-   and select **Save encrypted copy**.
-2. Quit and restart the app. Type the passphrase and select **Reopen copy**.
-3. Select **Close copy** to return to the bundled sample, or **Delete copy…**
-   to remove the file.
-
-You need the passphrase to reopen the copy. You can still delete it.
-The app does not store the passphrase. Your library's passphrase and recovery code
-do not open this copy.
-
-The copy is one file, `visit.age`, in a folder named with a fixed ID under
-`Patient Side Scribe/visits` in your home folder. The app creates the folder
-there because sync services often include Desktop and Documents. Backup software
-may still copy it. The app checks for links and refuses to overwrite an existing file.
-Deletion targets the fixed sample path, so keep other files out of that slot.
-
-The [age](https://github.com/str4d/rage) library encrypts the file with your
-passphrase. Its authors label it beta. This file format is a trial for the
-fictional visit only. Copies must match the bundled sample. Recordings use a different format.
+The model misses our accuracy targets, above all for medication names and for negations in Spanish.
+It can also invent text during long pauses. See the [scores and what is untested](models/screen/turbo-status.md).
 
 ## How a visit will work
 

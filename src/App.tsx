@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { syntheticVisit } from "../fixtures/synthetic-visit";
 import icon from "./assets/icon.svg";
 import {
   type Language,
@@ -12,9 +11,7 @@ import { LibraryPanel } from "./LibraryPanel";
 import { ModelPanel, type ModelSetup } from "./ModelPanel";
 import { isActive, recordingStatus, type RecordingStatus } from "./recording";
 import { RecordingPanel } from "./RecordingPanel";
-import { type SampleCopy, SampleCopyPanel } from "./SampleCopyPanel";
 import { useLibraryStatus } from "./useLibraryStatus";
-import { clock } from "./visit";
 
 const languageKey = "language";
 
@@ -30,7 +27,6 @@ function initialLanguage(): Language {
 
 export function App() {
   const [language, setLanguage] = useState(initialLanguage);
-  const [copy, setCopy] = useState<SampleCopy>({ status: "checking" });
   const [model, setModel] = useState<ModelSetup>({
     file: "checking",
     task: null,
@@ -79,12 +75,15 @@ export function App() {
     };
   }, [active]);
 
+  // `RecordingPanel` has the main heading while it records.
+  const Name = active ? "span" : "h1";
+
   return (
     <>
       <header className="app-header">
         <div className="brand">
           <img src={icon} alt="" />
-          <span translate="no">Patient Side Scribe</span>
+          <Name translate="no">Patient Side Scribe</Name>
         </div>
         <LanguagePicker language={language} onChange={chooseLanguage} />
       </header>
@@ -104,7 +103,6 @@ export function App() {
               onChanged={library.refresh}
             />
             <ModelPanel language={language} setup={model} onChange={setModel} />
-            <VisitView copy={copy} language={language} onCopyChange={setCopy} />
           </>
         )}
       </main>
@@ -135,78 +133,5 @@ function LanguagePicker({
         </label>
       ))}
     </fieldset>
-  );
-}
-
-function VisitView({
-  copy,
-  language,
-  onCopyChange,
-}: {
-  copy: SampleCopy;
-  language: Language;
-  onCopyChange: (copy: SampleCopy) => void;
-}) {
-  const text = messages[language];
-  const visit = copy.status === "open" ? copy.visit : syntheticVisit;
-
-  return (
-    <>
-      <h1>{visit.title[language]}</h1>
-      <p className="notice">
-        <strong>{text.sampleTitle}</strong>
-        {text.sampleNotice}{" "}
-        {copy.status === "open" ? text.showingCopy : text.showingBundled}
-      </p>
-
-      <SampleCopyPanel copy={copy} language={language} onChange={onCopyChange} />
-
-      <dl className="card details">
-        <div>
-          <dt>{text.date}</dt>
-          <dd>
-            <time dateTime={visit.date}>{formatDate(visit.date, language)}</time>
-          </dd>
-        </div>
-        <div>
-          <dt>{text.clinician}</dt>
-          <dd>{visit.clinicianName[language]}</dd>
-        </div>
-        <div>
-          <dt>{text.length}</dt>
-          <dd>
-            <Timestamp seconds={visit.durationSeconds} />
-          </dd>
-        </div>
-      </dl>
-
-      <section aria-labelledby="transcript-heading">
-        <h2 id="transcript-heading">{text.transcript}</h2>
-        <p className="secondary">{text.transcriptNote}</p>
-        <ol className="card transcript">
-          {visit.segments.map((segment) => (
-            <li key={segment.startSeconds}>
-              <Timestamp seconds={segment.startSeconds} />
-              <div>
-                <p className={`speaker ${segment.speaker}`}>
-                  {text.speakers[segment.speaker]}
-                </p>
-                <p>{segment.text[language]}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </section>
-    </>
-  );
-}
-
-function Timestamp({ seconds }: { seconds: number }) {
-  return <time dateTime={`PT${seconds}S`}>{clock(seconds)}</time>;
-}
-
-function formatDate(date: string, language: Language) {
-  return new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" }).format(
-    new Date(date),
   );
 }

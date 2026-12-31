@@ -163,17 +163,25 @@ the library on a restored copy after forgetting it.
 
 ### Step 4. Make transcripts dependable
 
-- [ ] Run one transcription job at a time, with the key for that visit only. Keep
+Synthetic tests passed on a MacBook Pro (M1 Pro, macOS 26.7.3) and in
+[macOS and Windows CI](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52863539928)
+at `81f7cca`. Only the Mac had its wake request verified with the operating system.
+
+Turbo [misses the targets](models/screen/turbo-status.md) in both languages.
+Two short examples exposed errors in mixed and overlapping speech. Scored sets,
+across-room recordings on both computers, and the 8 GB benchmark remain open.
+
+- [x] Run one transcription job at a time, with the key for that visit only. Keep
       the computer awake while it runs. The idle lock must not stop it. Locking
       the library, starting a recording, quitting, or canceling must stop it and
       drop the key. Tell the patient how to retry.
-- [ ] Stop a visit's job and wait for it to end before deleting the visit.
-- [ ] Count scrolling, selecting, and keyboard use in the transcript as activity
+- [x] Stop a visit's job and wait for it to end before deleting the visit.
+- [x] Count scrolling, selecting, and keyboard use in the transcript as activity
       for the idle lock. When the library locks, remove the transcript text from
       the interface.
-- [ ] Show progress and allow cancel and retry. A failed or canceled job must
+- [x] Show progress and allow cancel and retry. A failed or canceled job must
       keep the audio and any earlier transcript.
-- [ ] Show the transcript warning from [AGENTS.md](AGENTS.md) beside every
+- [x] Show the transcript warning from [AGENTS.md](AGENTS.md) beside every
       transcript in the selected language.
 - [ ] Choose one model for 0.1. Test English, Spanish, and mixed speech with
       noise, overlapping voices, numbers, medication names, and negations.
@@ -182,7 +190,7 @@ the library on a restored copy after forgetting it.
       known errors.
 - [ ] Measure time and peak memory for an hour of audio on an 8 GB computer.
       Aim for no longer than the recording itself.
-- [ ] Remove the fictional visit and its encrypted copy from the patient's view.
+- [x] Remove the fictional visit and its encrypted copy from the patient's view.
 
 **Ready when** the chosen model meets the written targets in both languages, and
 canceling or failing at any stage loses no audio.

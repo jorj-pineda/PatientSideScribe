@@ -20,13 +20,14 @@ use serde::Serialize;
 
 use crate::{
     library_key::{self, KeyError, KeyState, Setup},
+    models::{ModelError, Task},
     playback::{Playback, Player, Speaker},
     recovery_code::RecoveryCode,
     saved_visits::{
         self, ClaimedVisit, LibraryError, Listing, UnlockedVisit, VisitDetails, VisitId, VisitKey,
     },
     transcript_file::SavedTranscript,
-    transcription::{Job, Status, TranscriptionError},
+    transcription::{Job, Status, TranscriptionError, Worker},
 };
 
 const IDLE_LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -77,6 +78,10 @@ struct State {
     session: Option<Session>,
     /// Stays after the work has ended, to say how it went.
     transcription: Option<Transcription>,
+    /// The thread of the latest transcription, which can outlast it.
+    worker: Option<(VisitId, Worker)>,
+    /// Closed and waiting for that thread before their files go.
+    deleting: Vec<(VisitId, VisitKey)>,
     setup: Option<Arc<Setup>>,
 }
 
@@ -123,9 +128,9 @@ impl Session {
 }
 
 impl State {
-    /// Silences playback and cancels transcription before it returns. The model
+    /// Silences playback and stops transcription before it returns. The model
     /// can still be finishing its last step, but without a key or the visit, so
-    /// nothing more is saved.
+    /// nothing more is saved. What stopped it stays, to tell the patient.
     fn lock(&mut self) {
         self.generation += 1;
         self.setup = None;
@@ -138,19 +143,23 @@ impl State {
                     drop(player);
                     visit
                 }),
-            self.end_transcription(None),
+            self.stop_transcription(None),
         ];
         visits.into_iter().flatten().for_each(wait_until_dropped);
+        self.transcription
+            .take_if(|t| t.job.status() == Status::Done);
     }
 
-    /// Ends the transcription of this visit, or any. Its key is gone once
-    /// nobody holds the returned visit.
-    fn end_transcription(&mut self, id: Option<&VisitId>) -> Option<Weak<UnlockedVisit>> {
-        let ended = self
-            .transcription
-            .take_if(|t| id.is_none_or(|id| t.visit_id == *id))?;
-        ended.job.cancel();
-        ended.job.visit().as_ref().map(Arc::downgrade)
+    /// Stops the transcription of this visit, or any, if one is running. Its
+    /// key is gone once nobody holds the returned visit.
+    fn stop_transcription(&self, id: Option<&VisitId>) -> Option<Weak<UnlockedVisit>> {
+        let running = self.transcription.as_ref();
+        let running = running.filter(|t| id.is_none_or(|id| t.visit_id == *id))?;
+        running.job.stop(TranscriptionError::Locked).ok()
+    }
+
+    fn forget_transcription(&mut self, id: &VisitId) -> Option<Transcription> {
+        self.transcription.take_if(|t| t.visit_id == *id)
     }
 
     /// Closes the open visit. The library stays unlocked.
@@ -163,7 +172,7 @@ impl State {
         drop(player);
         // Closing a visit with its own passphrase locks it.
         if details.key == VisitKey::Passphrase {
-            if let Some(visit) = self.end_transcription(Some(&details.id)) {
+            if let Some(visit) = self.stop_transcription(Some(&details.id)) {
                 wait_until_dropped(visit);
             }
         }
@@ -218,6 +227,7 @@ impl State {
             .into_iter()
             .flatten()
             .map(|visit| (visit.details().id.clone(), visit.details().key))
+            .chain(self.deleting.iter().cloned())
             .collect()
     }
 }
@@ -482,31 +492,61 @@ impl Library {
         }
     }
 
+    /// Counts as activity. Too late once the visit has locked.
+    pub fn keep_open(&self, id: &VisitId) -> Result<(), LibraryError> {
+        let mut state = self.shared.state_after_expiry();
+        state.player(id)?;
+        self.session(&mut state)?;
+        Ok(())
+    }
+
     pub fn status(&self, id: &VisitId) -> Result<Playback, LibraryError> {
         Ok(self.shared.state_after_expiry().player(id)?.status())
     }
 
-    /// The saved transcript stays until the new one replaces it. `start` must
+    /// Waits until a stopped transcription, of this visit or of any, has let go
+    /// of everything. Does not wait for one that is still wanted. Nothing is
+    /// held meanwhile, so the library can still lock.
+    fn wait_until_stopped(&self, id: Option<&VisitId>) {
+        let worker = {
+            let state = self.shared.state_after_expiry();
+            let worker = state.worker.as_ref();
+            worker
+                .filter(|(visit, worker)| id.is_none_or(|id| visit == id) && worker.is_stopped())
+                .map(|(_, worker)| worker.clone())
+        };
+        if let Some(worker) = worker {
+            worker.wait();
+        }
+    }
+
+    /// The saved transcript stays until the new one replaces it. `begin` claims
+    /// the model once a stopped transcription has released it. `start` must
     /// return at once, because it runs while the library is held.
     pub fn transcribe(
         &self,
         id: &VisitId,
-        start: impl FnOnce(Arc<UnlockedVisit>) -> Result<Job, TranscriptionError>,
+        begin: impl FnOnce() -> Result<Task, ModelError>,
+        start: impl FnOnce(Arc<UnlockedVisit>, Task) -> Result<Job, TranscriptionError>,
     ) -> Result<(), TranscriptionError> {
+        self.wait_until_stopped(None);
+        let task = begin()?;
         let mut state = self.shared.state_after_expiry();
         let player = state.player(id).map_err(|_| TranscriptionError::Locked)?;
         let visit = player.visit().clone();
+        let job = start(visit, task)?;
+        state.worker = Some((id.clone(), job.worker()));
         state.transcription = Some(Transcription {
             visit_id: id.clone(),
-            job: start(visit)?,
+            job,
         });
         self.session(&mut state)
             .map_err(|_| TranscriptionError::Failed)?;
         Ok(())
     }
 
-    /// `None` if this visit has not been transcribed since the last lock other
-    /// than going idle.
+    /// `None` if this visit has nothing to report. A saved transcript is no
+    /// longer news after a lock other than going idle.
     pub fn transcription(&self, id: &VisitId) -> Result<Option<Status>, LibraryError> {
         let mut state = self.shared.state_after_expiry();
         state.player(id)?;
@@ -518,8 +558,8 @@ impl Library {
     /// the library is locked, because the transcription can outlast it.
     pub fn cancel_transcription(&self, id: &VisitId) -> Option<Status> {
         let mut state = self.shared.state_after_expiry();
-        let transcription = state.transcription.take_if(|t| t.visit_id == *id)?;
-        let ended = transcription.job.cancel();
+        let transcription = state.forget_transcription(id)?;
+        let ended = transcription.job.stop(ModelError::Canceled.into()).err();
         drop(transcription);
         if let Some(session) = &mut state.session {
             session.touch((self.shared.clock)());
@@ -532,14 +572,25 @@ impl Library {
         Ok(self.shared.state_after_expiry().player(id)?.transcript())
     }
 
-    /// Deletes the open visit. It ends up closed even if that fails.
+    /// Deletes the open visit. It ends up closed even if that fails. Forgets
+    /// its key first, and then waits for its transcription to end.
     pub fn delete(&self, id: &VisitId) -> Result<(), LibraryError> {
+        let visit = {
+            let mut state = self.shared.state_after_expiry();
+            let key = state.player(id)?.details().key;
+            state.stop_transcription(Some(id));
+            state.forget_transcription(id);
+            state.generation += 1;
+            let player = state.take_player().ok_or(LibraryError::Locked)?;
+            let visit = player.into_visit().lock();
+            state.deleting.push((id.clone(), key));
+            visit
+        };
+        self.wait_until_stopped(Some(id));
+        let deleted = visit.delete();
         let mut state = self.shared.state_after_expiry();
-        state.player(id)?;
-        state.end_transcription(Some(id));
-        state.generation += 1;
-        let player = state.take_player().ok_or(LibraryError::Locked)?;
-        player.into_visit().delete()
+        state.deleting.retain(|(deleting, _)| deleting != id);
+        deleted
     }
 
     /// Deletes a visit that is not open. No secret is needed, so the interface
@@ -550,10 +601,13 @@ impl Library {
         id: &VisitId,
         is_recording: impl FnOnce() -> bool,
     ) -> Result<(), LibraryError> {
+        self.wait_until_stopped(Some(id));
         if is_recording() {
             return Err(LibraryError::Recording);
         }
-        saved_visits::delete_locked(home, id)
+        saved_visits::delete_locked(home, id)?;
+        self.shared.state_after_expiry().forget_transcription(id);
+        Ok(())
     }
 }
 
@@ -634,6 +688,8 @@ mod tests {
         folder: PathBuf,
         speaker: FakeSpeaker,
         library: Library,
+        /// How many requests keep the computer awake.
+        awake: Arc<AtomicUsize>,
     }
 
     impl Rig {
@@ -658,6 +714,7 @@ mod tests {
                 home,
                 library: Library::with_clock(speaker.clone(), move || *time.lock().unwrap()),
                 speaker,
+                awake: Arc::default(),
             }
         }
 
@@ -1224,6 +1281,46 @@ mod tests {
     }
 
     #[test]
+    fn reading_the_transcript_keeps_the_visit_open_until_it_locks() {
+        let rig = Rig::unlocked();
+        for _ in 0..2 {
+            rig.clock.advance(4 * MINUTE);
+            rig.library.keep_open(&id(ID)).unwrap();
+        }
+        rig.clock.advance(5 * MINUTE);
+        let late = rig.library.keep_open(&id(ID));
+        assert_eq!(late, Err(LibraryError::Locked));
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+
+        rig.unlock(ID).unwrap();
+        let other = rig.library.keep_open(&id(OTHER_ID));
+        assert_eq!(other, Err(LibraryError::Locked));
+    }
+
+    #[test]
+    fn asking_how_things_are_does_not_keep_the_library_open() {
+        let (rig, models) = (Rig::unlocked(), models());
+        let running = rig.transcribing(&models);
+        let ask = || {
+            rig.view();
+            rig.status().unwrap();
+            rig.library.transcription(&id(ID)).unwrap();
+            rig.transcript();
+            rig.library.list(rig.home.path()).unwrap();
+        };
+        for _ in 0..4 {
+            rig.clock.advance(MINUTE);
+            ask();
+        }
+        running.finish(&models);
+        assert_eq!(rig.result(), Status::Done);
+        ask();
+        rig.clock.advance(MINUTE);
+        assert!(!rig.view().unlocked);
+        assert_eq!(rig.status(), Err(LibraryError::Locked));
+    }
+
+    #[test]
     fn only_audio_that_really_plays_keeps_the_visit_open() {
         let rig = Rig::playing();
         for position_ms in [2000, 3000, 4000] {
@@ -1342,6 +1439,22 @@ mod tests {
         }
     }
 
+    /// Stands in for the request that keeps the computer awake.
+    struct Awake(Arc<AtomicUsize>);
+
+    impl Awake {
+        fn begin(requests: Arc<AtomicUsize>) -> Self {
+            requests.fetch_add(1, Ordering::SeqCst);
+            Self(requests)
+        }
+    }
+
+    impl Drop for Awake {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
     /// Opens the gate when dropped, so a failed test cannot leave it waiting.
     struct Running {
         gate: Sender<()>,
@@ -1354,13 +1467,17 @@ mod tests {
             models: &ModelStore,
             gate: Option<mpsc::Receiver<()>>,
         ) -> Result<mpsc::Receiver<()>, TranscriptionError> {
-            let task = models.begin(|| false)?;
             let (reached, waiting) = mpsc::channel();
-            self.library.transcribe(&id(ID), |visit| {
-                Job::start(visit, task, SpokenLanguage::Spanish, move |_| {
-                    Ok(FakeModel { gate, reached })
-                })
-            })?;
+            let awake = self.awake.clone();
+            self.library.transcribe(
+                &id(ID),
+                || models.begin(|| false),
+                |visit, task| {
+                    let load = move |_: &Task| Ok(FakeModel { gate, reached });
+                    let stay_awake = move || Awake::begin(awake);
+                    Job::start(visit, task, SpokenLanguage::Spanish, stay_awake, load)
+                },
+            )?;
             Ok(waiting)
         }
 
@@ -1407,6 +1524,10 @@ mod tests {
 
     fn models() -> ModelStore {
         ModelStore::pinned().unwrap()
+    }
+
+    fn failed(error: TranscriptionError) -> Status {
+        Status::Failed { error }
     }
 
     fn ready(entries: Vec<Entry>) -> SavedTranscript {
@@ -1459,11 +1580,10 @@ mod tests {
         );
         // The same visit opens again while the old step still runs.
         rig.unlock(ID).unwrap();
-        assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
-        let second = rig.transcribe(&models, None).map(drop);
-        assert_eq!(second, Err(ModelError::Busy.into()));
+        let stopped = Ok(Some(failed(TranscriptionError::Locked)));
+        assert_eq!(rig.library.transcription(&id(ID)), stopped);
         running.finish(&models);
-        assert_eq!(rig.library.transcription(&id(ID)), Ok(None));
+        assert_eq!(rig.library.transcription(&id(ID)), stopped);
         assert_eq!(rig.transcript(), SavedTranscript::None);
         assert_eq!(rig.files(), before);
 
@@ -1607,13 +1727,117 @@ mod tests {
         assert!(!rig.folder.exists());
     }
 
+    /// Deletes in the background, and returns once the visit is closed.
+    fn deleting<'a>(
+        rig: &'a Rig,
+        scope: &'a thread::Scope<'a, '_>,
+        delete: impl FnOnce(&Rig) -> Result<(), LibraryError> + Send + 'a,
+    ) -> thread::ScopedJoinHandle<'a, Result<(), LibraryError>> {
+        let deleting = scope.spawn(|| delete(rig));
+        while rig.status().is_ok() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        // Long enough for a deletion that does not wait.
+        thread::sleep(Duration::from_millis(100));
+        assert!(!deleting.is_finished());
+        assert!(rig.folder.join(audio_file(1)).exists());
+        deleting
+    }
+
     #[test]
-    fn deleting_mid_step_removes_the_visit() {
+    fn deleting_mid_step_waits_for_the_model_without_holding_up_the_library() {
+        let (rig, models) = (Rig::unlocked(), models());
+        let home = rig.home.path();
+        save_with(home, OTHER_ID, &LIBRARY.identity.to_public());
+        let running = rig.transcribing(&models);
+        thread::scope(|scope| {
+            let deleting = deleting(&rig, scope, |rig| rig.library.delete(&id(ID)));
+            assert_eq!(rig.view().transcription, None);
+            assert_eq!(rig.view().key_state, KeyState::Ready);
+            // Nobody else gets the visit, but everything else goes on.
+            assert_eq!(rig.open(ID), Err(LibraryError::InUse));
+            let again = saved_visits::delete_locked(home, &id(ID));
+            assert_eq!(again, Err(LibraryError::InUse));
+            rig.open(OTHER_ID).unwrap();
+            rig.library.play(&id(OTHER_ID)).unwrap();
+            // As when a recording starts, which never waits for a deletion.
+            rig.library.lock();
+            assert!(!rig.view().unlocked && !deleting.is_finished());
+            running.finish(&models);
+            deleting.join().unwrap().unwrap();
+        });
+        assert!(!rig.folder.exists());
+        assert_eq!(rig.awake.load(Ordering::SeqCst), 0);
+        rig.unlock(OTHER_ID).unwrap();
+    }
+
+    #[test]
+    fn deleting_also_waits_for_a_transcription_stopped_earlier() {
+        type Stop = fn(&Rig);
+        type Delete = fn(&Rig) -> Result<(), LibraryError>;
+        let cases: [(Stop, Delete); 2] = [
+            (
+                |rig| assert_eq!(rig.library.cancel_transcription(&id(ID)), None),
+                |rig| rig.library.delete(&id(ID)),
+            ),
+            (
+                |rig| rig.library.lock(),
+                |rig| {
+                    let home = rig.home.path();
+                    rig.library.delete_locked(home, &id(ID), || false)
+                },
+            ),
+        ];
+        for (stop, delete) in cases {
+            let (rig, models) = (Rig::unlocked(), models());
+            let running = rig.transcribing(&models);
+            stop(&rig);
+            thread::scope(|scope| {
+                let deleting = deleting(&rig, scope, delete);
+                running.finish(&models);
+                deleting.join().unwrap().unwrap();
+            });
+            assert!(!rig.folder.exists());
+            assert_eq!(rig.view().transcription, None);
+        }
+    }
+
+    #[test]
+    fn a_retry_starts_once_the_stopped_model_is_released() {
         let (rig, models) = (Rig::unlocked(), models());
         let running = rig.transcribing(&models);
-        rig.library.delete(&id(ID)).unwrap();
-        assert!(!rig.folder.exists());
-        running.finish(&models);
+        // One that is still wanted is not replaced.
+        let second = rig.transcribe(&models, None).map(drop);
+        assert_eq!(second, Err(ModelError::Busy.into()));
+        assert_eq!(rig.library.cancel_transcription(&id(ID)), None);
+        thread::scope(|scope| {
+            let retry = scope.spawn(|| rig.transcribe(&models, None).map(drop));
+            thread::sleep(Duration::from_millis(100));
+            assert!(!retry.is_finished());
+            // Waiting does not keep the library from being used.
+            assert!(rig.library.play(&id(ID)).is_ok());
+            running.finish(&models);
+            assert_eq!(retry.join().unwrap(), Ok(()));
+        });
+        assert_eq!(rig.result(), Status::Done);
+        assert_eq!(rig.transcript(), ready(vec![heard(1000, 12_000, 192_000)]));
+    }
+
+    #[test]
+    fn a_retry_that_waits_gives_way_to_a_lock() {
+        let (rig, models) = (Rig::unlocked(), models());
+        let running = rig.transcribing(&models);
+        rig.library.cancel_transcription(&id(ID));
+        thread::scope(|scope| {
+            let retry = scope.spawn(|| rig.transcribe(&models, None).map(drop));
+            thread::sleep(Duration::from_millis(100));
+            rig.library.lock();
+            running.finish(&models);
+            assert_eq!(retry.join().unwrap(), Err(TranscriptionError::Locked));
+        });
+        assert!(models.begin(|| false).is_ok());
+        assert_eq!(rig.awake.load(Ordering::SeqCst), 0);
+        assert!(!rig.folder.join(TRANSCRIPT_FILE).exists());
     }
 
     #[test]
@@ -1654,6 +1878,7 @@ mod tests {
             .is_err());
         let status = Status::Transcribing { percent: 0 };
         assert_eq!(rig.view().transcription, transcribing_view(status));
+        assert_eq!(rig.awake.load(Ordering::SeqCst), 1);
         for attempt in [rig.open(ID).map(drop), rig.status().map(drop)] {
             assert_eq!(attempt, Err(LibraryError::Locked));
         }
@@ -1663,6 +1888,7 @@ mod tests {
 
         running.finish(&models);
         assert_eq!(rig.view().transcription, transcribing_view(Status::Done));
+        assert_eq!(rig.awake.load(Ordering::SeqCst), 0);
         // The key went as soon as the work was done.
         rig.assert_released(ID);
         let saved = fs::read(rig.folder.join(TRANSCRIPT_FILE)).unwrap();
@@ -1717,20 +1943,46 @@ mod tests {
 
     #[test]
     fn a_lock_or_cancel_after_going_idle_ends_the_transcription() {
-        // Locking is also what a recording, a reload, and quitting do.
-        let ends: [fn(&Rig); 2] = [
-            |rig| rig.library.lock(),
-            |rig| assert_eq!(rig.library.cancel_transcription(&id(ID)), None),
+        // Locking is also what a reload and quitting do.
+        type End = fn(&Rig, &ModelStore);
+        let ends: [(End, Option<TranscriptionError>); 3] = [
+            (
+                |rig, _| rig.library.lock(),
+                Some(TranscriptionError::Locked),
+            ),
+            (
+                // As when a recording starts.
+                |rig, models| {
+                    models.interrupt(ModelError::Recording);
+                    rig.library.lock();
+                },
+                Some(ModelError::Recording.into()),
+            ),
+            (
+                |rig, _| assert_eq!(rig.library.cancel_transcription(&id(ID)), None),
+                None,
+            ),
         ];
-        for end in ends {
+        for (end, reason) in ends {
             let models = models();
             let (rig, running) = idle_while_transcribing(&models);
             let before = rig.files();
-            end(&rig);
+            end(&rig, &models);
             rig.assert_released(ID);
-            assert_eq!(rig.view().transcription, None);
+            let told = reason.and_then(|error| transcribing_view(failed(error)));
+            assert_eq!(rig.view().transcription, told);
             running.finish(&models);
+            // The late result changes neither the folder nor what the patient sees.
             assert!(rig.files() == before);
+            assert_eq!(rig.view().transcription, told);
+            assert_eq!(rig.awake.load(Ordering::SeqCst), 0);
+
+            // The reason stays through another lock, until the patient tries again.
+            rig.library.lock();
+            assert_eq!(rig.view().transcription, told);
+            rig.unlock(ID).unwrap();
+            rig.transcribe(&models, None).unwrap();
+            assert_eq!(rig.result(), Status::Done);
         }
     }
 

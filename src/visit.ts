@@ -1,18 +1,4 @@
-import type { Localized } from "./i18n";
-
-export type SampleVisit = {
-  title: Localized;
-  clinicianName: Localized;
-  date: string;
-  durationSeconds: number;
-  segments: readonly {
-    startSeconds: number;
-    speaker: "clinician" | "patient";
-    text: Localized;
-  }[];
-};
-
-export function clock(totalSeconds: number) {
+function clock(totalSeconds: number) {
   const pad = (value: number) => String(value).padStart(2, "0");
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);

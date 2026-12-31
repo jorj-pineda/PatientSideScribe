@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type Ref, useEffect, useId, useRef, useState } from "react";
 import { type Language, messages } from "./i18n";
 import {
   cancelTranscription,
@@ -9,6 +9,7 @@ import {
   startTranscription,
   toTranscriptionError,
   type TranscriptEntry,
+  transcriptUsed,
   type TranscriptionStatus,
   transcriptionStatus,
 } from "./transcription";
@@ -16,6 +17,9 @@ import type { VisitDetails } from "./library";
 import { clockMs } from "./visit";
 
 const pollMs = 500;
+/** Often enough for a limit of five minutes. */
+const activityMs = 1000;
+const scrollGapMs = 500;
 
 type Work = TranscriptionStatus | { state: "idle" | "starting" | "canceling" };
 
@@ -38,6 +42,7 @@ export function TranscriptPanel({
   const [spoken, setSpoken] = useState<SpokenLanguage>("auto");
   const [work, setWork] = useState<Work>({ state: "idle" });
   const sectionRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const headingId = useId();
   const choiceName = useId();
@@ -58,33 +63,23 @@ export function TranscriptPanel({
     }
   }, [busy]);
 
+  // Check the job first. If it finished while the visit was closed, reading
+  // the file before the status could leave the previous transcript on screen.
   useEffect(() => {
     let disposed = false;
-    savedTranscript(visitId).then(
-      (found) => {
-        if (!disposed) setSaved(found);
-      },
-      (error) => {
+    async function reopen() {
+      try {
+        const job = await transcriptionStatus(visitId);
+        if (disposed) return;
+        const found = await savedTranscript(visitId);
+        if (disposed) return;
+        setSaved(found);
+        if (job && job.state !== "done") setWork(job);
+      } catch (error) {
         if (!disposed) onSessionError(error);
-      },
-    );
-    return () => {
-      disposed = true;
-    };
-  }, [visitId]);
-
-  // It may have kept running while the visit was closed or the library locked.
-  useEffect(() => {
-    let disposed = false;
-    transcriptionStatus(visitId).then(
-      (found) => {
-        if (disposed || !found || found.state === "done") return;
-        setWork((current) => (current.state === "idle" ? found : current));
-      },
-      (error) => {
-        if (!disposed) onSessionError(error);
-      },
-    );
+      }
+    }
+    void reopen();
     return () => {
       disposed = true;
     };
@@ -115,6 +110,14 @@ export function TranscriptPanel({
       window.clearTimeout(timer);
     };
   }, [working, visitId]);
+
+  const hasText = saved?.state === "ready";
+  useEffect(() => {
+    if (!hasText || !listRef.current) return;
+    return watchReading(listRef.current, () => {
+      transcriptUsed(visitId).catch(onSessionError);
+    });
+  }, [hasText, visitId]);
 
   async function start() {
     setWork({ state: "starting" });
@@ -217,6 +220,7 @@ export function TranscriptPanel({
           {!hasSpeech && <p>{text.noSpeech}</p>}
           {visit.playable && hasSpeech && <p className="secondary">{text.playHint}</p>}
           <Entries
+            ref={listRef}
             entries={saved.entries}
             playableMs={visit.playable ? visit.durationMs : 0}
             text={text}
@@ -228,12 +232,67 @@ export function TranscriptPanel({
   );
 }
 
+/**
+ * Reports scrolling, selecting, and keys in the transcript. Never reports what
+ * the app does by itself, so an unattended screen still locks.
+ */
+function watchReading(list: HTMLElement, onRead: () => void) {
+  const ended = new AbortController();
+  const passive = { passive: true, signal: ended.signal };
+  let reported = -Infinity;
+  let scrolled = -Infinity;
+
+  function report() {
+    const now = performance.now();
+    if (now - reported < activityMs) return;
+    reported = now;
+    onRead();
+  }
+  function isInView() {
+    const { top, bottom } = list.getBoundingClientRect();
+    return bottom > 0 && top < window.innerHeight;
+  }
+
+  list.addEventListener("wheel", report, passive);
+  list.addEventListener("touchmove", report, passive);
+  // Page Down and the arrow keys scroll while nothing has focus.
+  document.addEventListener(
+    "keydown",
+    ({ target }) => {
+      if (list.contains(target as Node) || (target === document.body && isInView())) report();
+    },
+    passive,
+  );
+  document.addEventListener(
+    "selectionchange",
+    () => {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && list.contains(selection.focusNode)) report();
+    },
+    passive,
+  );
+  // Dragging the scroll bar sends nothing else. When the app moves the focus
+  // or adds text, the page scrolls once, so one event alone does not count.
+  document.addEventListener(
+    "scroll",
+    () => {
+      const now = performance.now();
+      if (now - scrolled < scrollGapMs && isInView()) report();
+      scrolled = now;
+    },
+    passive,
+  );
+  return () => ended.abort();
+}
+
 function Entries({
+  ref,
   entries,
   playableMs,
   text,
   onPlayFrom,
 }: {
+  ref: Ref<HTMLOListElement>;
   entries: TranscriptEntry[];
   /** A line that starts here or later has no audio to play. */
   playableMs: number;
@@ -241,7 +300,7 @@ function Entries({
   onPlayFrom: (positionMs: number) => void;
 }) {
   return (
-    <ol className="transcript timed">
+    <ol ref={ref} className="transcript timed">
       {entries.map((entry, index) => {
         const [from, until] = [clockMs(entry.startMs), clockMs(entry.endMs)];
         const time = `${from}–${until}`;
