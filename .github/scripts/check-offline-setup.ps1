@@ -58,6 +58,27 @@ if ($runnerPrograms.Count -eq 0) {
   throw 'Could not find the GitHub Actions runner processes to keep connected.'
 }
 
+function Assert-FirewallBlocked([string[]]$AllowedRuleNames) {
+  $unblockedProfiles = @(
+    Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop |
+      Where-Object { "$($_.Enabled)" -ne 'True' -or "$($_.DefaultOutboundAction)" -ne 'Block' } |
+      Select-Object -ExpandProperty Name
+  )
+  if ($unblockedProfiles.Count -gt 0) {
+    throw "Active firewall profiles are not blocking outbound traffic: $($unblockedProfiles -join ', ')"
+  }
+  $activeAllow = @(
+    Get-NetFirewallRule -PolicyStore ActiveStore -Direction Outbound -ErrorAction Stop |
+      Where-Object { "$($_.Action)" -eq 'Allow' -and "$($_.Enabled)" -eq 'True' } |
+      Select-Object -ExpandProperty Name
+  )
+  $unexpectedAllow = @($activeAllow | Where-Object { $_ -notin $AllowedRuleNames })
+  if ($unexpectedAllow.Count -gt 0) {
+    throw "Unexpected active outbound allow rules: $($unexpectedAllow -join ', ')"
+  }
+  if (Test-Web) { throw 'The web is reachable while the firewall block is active.' }
+}
+
 $rulePrefix = "PatientSideScribe-OfflineCheck-$PID"
 $profiles = @(Get-NetFirewallProfile -ErrorAction Stop)
 $disabledAllowRules = @(
@@ -66,6 +87,7 @@ $disabledAllowRules = @(
     Select-Object -ExpandProperty Name
 )
 $createdRules = @()
+$primaryFailure = $false
 try {
   # Disable all existing outbound allow rules and block outbound traffic by
   # default, keeping only the GitHub Actions runner and DNS client allowed so
@@ -86,32 +108,18 @@ try {
   }
   Set-NetFirewallProfile -All -Enabled True -DefaultOutboundAction Block -ErrorAction Stop
 
-  $unblockedProfiles = @(
-    Get-NetFirewallProfile -ErrorAction Stop |
-      Where-Object { "$($_.Enabled)" -ne 'True' -or "$($_.DefaultOutboundAction)" -ne 'Block' } |
-      Select-Object -ExpandProperty Name
-  )
-  if ($unblockedProfiles.Count -gt 0) {
-    throw "Firewall profiles are not blocking outbound traffic: $($unblockedProfiles -join ', ')"
-  }
-  $activeAllow = @(
-    Get-NetFirewallRule -Direction Outbound -ErrorAction Stop |
-      Where-Object { "$($_.Action)" -eq 'Allow' -and "$($_.Enabled)" -eq 'True' } |
-      Select-Object -ExpandProperty Name
-  )
-  $unexpectedAllow = @($activeAllow | Where-Object { $_ -notin $createdRules })
-  if ($unexpectedAllow.Count -gt 0) {
-    throw "Unexpected outbound allow rules are still active: $($unexpectedAllow -join ', ')"
-  }
-  if (Test-Web) { throw 'The firewall did not block the web.' }
+  Assert-FirewallBlocked $createdRules
   Write-Output "WebView2 is gone and the web is blocked (disabled $($disabledAllowRules.Count) existing outbound allow rules)."
 
   & "$PSScriptRoot/check-installer.ps1" $Installer
 
-  if (Test-Web) { throw 'The web became reachable during setup.' }
+  Assert-FirewallBlocked $createdRules
   $version = Get-WebView2Version
   if (-not $version) { throw 'Setup did not install WebView2.' }
   Write-Output "Setup installed WebView2 $version without the web."
+} catch {
+  $primaryFailure = $true
+  throw
 } finally {
   $cleanupErrors = @()
   foreach ($fwProfile in $profiles) {
@@ -136,6 +144,10 @@ try {
     }
   }
   if ($cleanupErrors.Count -gt 0) {
-    throw ($cleanupErrors -join "`n")
+    if ($primaryFailure) {
+      Write-Warning ($cleanupErrors -join "`n")
+    } else {
+      throw ($cleanupErrors -join "`n")
+    }
   }
 }
