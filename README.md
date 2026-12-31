@@ -72,11 +72,16 @@ To see the features in your build, run
 CI builds release installers for Apple silicon Macs and 64-bit Windows on
 pushes to `main`. To request installers, select **Run workflow** on the CI page
 or start a pull request title with `[installers]` before opening it or pushing
-another commit. Use them for testing with made-up visits only. They are not
-signed by a known developer, so both systems warn you.
+another commit.
 
-1. Sign in to GitHub and open a finished run on the
+Use these installers only for made-up visits. Both systems may warn you because
+the installers lack a trusted developer signature. Only bypass a warning after
+you verify the source of the build.
+
+1. Sign in to GitHub and open a successful push to `main` on the
    [CI page](https://github.com/jorj-pineda/PatientSideScribe/actions/workflows/ci.yml).
+   For a test branch, use only a run you requested and verify the repository,
+   branch and commit before downloading.
 2. Under **Artifacts**, download the `.dmg` file for a Mac or the `.exe` file for
    Windows. GitHub deletes these files after 90 days.
 
