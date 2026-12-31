@@ -14,7 +14,9 @@ function Get-WebView2Version {
 
 function Test-Web {
   & curl.exe --silent --output NUL --max-time 15 https://go.microsoft.com
-  return $LASTEXITCODE -eq 0
+  $reachable = $LASTEXITCODE -eq 0
+  $global:LASTEXITCODE = 0
+  return $reachable
 }
 
 Write-Output "System: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
