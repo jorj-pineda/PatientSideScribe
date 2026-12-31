@@ -47,6 +47,35 @@ jobs:
         if: runner.os == 'Windows'
         run: cargo test --manifest-path src-tauri/Cargo.toml --bin patient-side-scribe recording::tests::a_full_ntfs_volume_preserves_the_first_segment -- --exact --ignored --nocapture
 
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CARGO_DENY_VERSION: 0.22.3
+      CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Install cargo-deny
+        run: |
+          name="cargo-deny-$CARGO_DENY_VERSION-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --output cargo-deny.tar.gz \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/$name.tar.gz"
+          echo "$CARGO_DENY_SHA256  cargo-deny.tar.gz" | sha256sum --check
+          mkdir cargo-deny
+          tar -xzf cargo-deny.tar.gz -C cargo-deny --strip-components=1
+          echo "$RUNNER_TEMP/cargo-deny" >> "$GITHUB_PATH"
+      # Each check runs even if an earlier one fails, so one advisory cannot hide a network client.
+      - name: Check Rust crates in the macOS build
+        if: ${{ !cancelled() }}
+        run: cargo-deny --manifest-path src-tauri/Cargo.toml --locked --target aarch64-apple-darwin check advisories bans sources
+      - name: Check Rust crates in the Windows build
+        if: ${{ !cancelled() }}
+        run: cargo-deny --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc check advisories bans sources
+
   installers:
     if: github.event_name != 'pull_request' || startsWith(github.event.pull_request.title, '[installers]')
     name: installer (${{ matrix.name }})

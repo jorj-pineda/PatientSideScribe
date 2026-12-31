@@ -1,0 +1,78 @@
+# Rules for cargo-deny. The `dependencies` job in CI runs them on every pull request.
+# README.md has the commands and explains what these rules cannot catch.
+#
+# Check one target at a time with `--target`. With both at once, cargo-deny follows
+# Windows dependencies of crates that only the macOS build uses.
+
+[graph]
+# `tauri build` turns this feature on.
+features = ["tauri/custom-protocol"]
+
+[bans]
+multiple-versions = "allow"
+# The app must not connect to anything. Do not remove an entry to make CI pass.
+deny = [
+    # HTTP
+    "attohttpc",
+    "awc",
+    "curl",
+    "curl-sys",
+    "h2",
+    "h3",
+    "hyper",
+    "isahc",
+    "minreq",
+    "reqwest",
+    "surf",
+    "ureq",
+    # TLS
+    "boring",
+    "native-tls",
+    "openssl",
+    "openssl-sys",
+    "rustls",
+    "s2n-tls",
+    # WebSocket
+    "fastwebsockets",
+    "soketto",
+    "tungstenite",
+    "websocket",
+    "ws",
+    # QUIC
+    "quiche",
+    "quinn",
+    "quinn-proto",
+    "s2n-quic",
+    # Sockets and DNS
+    "async-net",
+    "async-std",
+    "hickory-resolver",
+    "socket2",
+    # Tauri plugins that open connections or listen for them
+    "tauri-plugin-http",
+    "tauri-plugin-localhost",
+    "tauri-plugin-updater",
+    "tauri-plugin-upload",
+    "tauri-plugin-websocket",
+]
+
+# These crates are allowed, but not their networking features.
+[[bans.features]]
+crate = "tokio"
+deny = ["net"]
+
+[[bans.features]]
+crate = "mio"
+deny = ["net"]
+
+[[bans.features]]
+crate = "windows"
+deny = ["Networking", "Web_Http", "Win32_Networking"]
+
+[[bans.features]]
+crate = "windows-sys"
+deny = ["Win32_Networking"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
