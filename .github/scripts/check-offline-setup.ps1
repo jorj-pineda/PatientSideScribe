@@ -30,11 +30,25 @@ if (Get-ChildItem "$runtime\*\msedgewebview2.exe" -ErrorAction SilentlyContinue)
 }
 
 if (-not (Test-Web)) { throw 'The web was unreachable before the block, so the block would prove nothing.' }
+$runnerPrograms = @(
+  Get-Process -Name 'Runner.Listener', 'Runner.Worker' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path } |
+    Select-Object -ExpandProperty Path -Unique
+)
+if ($runnerPrograms.Count -eq 0) {
+  throw 'Could not find the GitHub Actions runner processes to keep connected.'
+}
+
 $rule = 'Patient Side Scribe offline check'
+$profiles = Get-NetFirewallProfile
 try {
-  Set-NetFirewallProfile -All -Enabled True
-  New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Block -Protocol TCP -RemotePort 80, 443 | Out-Null
-  New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Block -Protocol UDP -RemotePort 443 | Out-Null
+  # Block all outbound traffic by default while keeping only the GitHub Actions
+  # runner connected so CI does not cancel the job during offline setup.
+  foreach ($program in $runnerPrograms) {
+    New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Allow -Program $program -Protocol TCP -RemotePort 443 | Out-Null
+  }
+  New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Allow -Service Dnscache -Protocol UDP -RemotePort 53 | Out-Null
+  Set-NetFirewallProfile -All -Enabled True -DefaultOutboundAction Block
   if (Test-Web) { throw 'The firewall did not block the web.' }
   Write-Output 'WebView2 is gone and the web is blocked.'
 
@@ -45,5 +59,8 @@ try {
   if (-not $version) { throw 'Setup did not install WebView2.' }
   Write-Output "Setup installed WebView2 $version without the web."
 } finally {
+  foreach ($fwProfile in $profiles) {
+    Set-NetFirewallProfile -Name $fwProfile.Name -Enabled $fwProfile.Enabled -DefaultOutboundAction $fwProfile.DefaultOutboundAction -ErrorAction SilentlyContinue
+  }
   Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue
 }
