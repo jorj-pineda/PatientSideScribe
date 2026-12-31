@@ -1,8 +1,8 @@
 # Patient Side Scribe development roadmap
 
 **Current target: version 0.1 for macOS and Windows.** Recording, playback, and
-deletion work with synthetic audio. Next, record with real microphones and
-transcribe one saved visit. The app cannot transcribe yet.
+deletion work with synthetic audio. The app can transcribe a saved visit but cannot
+save the transcript yet. Next, record with real microphones and finish step 2.
 
 ## Version 0.1
 
@@ -93,8 +93,11 @@ until step 3 is complete.
       [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52823264692)
       for [pull request 56](https://github.com/jorj-pineda/PatientSideScribe/pull/56)
       on December 30, 2026.
-- [ ] Decrypt and resample the audio to 16 kHz in parts, so memory does not
+- [x] Decrypt and resample the audio to 16 kHz in parts, so memory does not
       grow with the length of the visit. Keep decrypted audio out of files.
+      [Both CI jobs passed](https://github.com/jorj-pineda/PatientSideScribe/actions/runs/52827775929)
+      for [pull request 58](https://github.com/jorj-pineda/PatientSideScribe/pull/58)
+      on December 30, 2026.
 - [ ] Skip missing and damaged audio and mark the gap in the transcript. Do not
       replace it with silence. Keep later timestamps aligned with playback.
 - [ ] Let the patient choose the spoken language or automatic detection,

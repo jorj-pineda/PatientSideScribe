@@ -2,6 +2,7 @@ import type { LibraryError, VisitEnding } from "./library";
 import type { ModelError } from "./model";
 import type { ActiveStatus, Interruption, StartError } from "./recording";
 import type { CopyError } from "./sample-copy";
+import type { SpokenLanguage, TranscriptionError } from "./transcription";
 
 export const languages = ["en", "es"] as const;
 
@@ -153,6 +154,26 @@ type ModelMessages = {
   successes: Record<Extract<ModelMessage, { kind: "success" }>["key"], string>;
 };
 
+type TranscriptionMessages = {
+  heading: string;
+  temporary: string;
+  spoken: string;
+  wrongLanguage: string;
+  languages: Record<SpokenLanguage, string>;
+  start: string;
+  again: string;
+  cancel: string;
+  loading: string;
+  transcribing: string;
+  progress: string;
+  done: string;
+  noSpeech: string;
+  /** The wording in AGENTS.md. It needs outside review before release. */
+  warning: string;
+  gap: (from: string, until: string) => string;
+  errors: Record<TranscriptionError, string>;
+};
+
 type Messages = {
   language: string;
   sampleTitle: string;
@@ -167,6 +188,7 @@ type Messages = {
   showingCopy: string;
   recording: RecordingMessages;
   library: LibraryMessages;
+  transcription: TranscriptionMessages;
   model: ModelMessages;
   copy: CopyMessages;
 };
@@ -344,10 +366,47 @@ export const messages: Record<Language, Messages> = {
         deleted: "Recording deleted.",
       },
     },
+    transcription: {
+      heading: "Transcript of this recording",
+      temporary:
+        "The app cannot save transcripts yet. When this recording locks, transcription stops and the text is gone. Playing the recording keeps it unlocked.",
+      spoken: "Language spoken in the visit",
+      wrongLanguage: "If you choose the wrong language, the text can come out translated.",
+      languages: { auto: "Detect English or Spanish", en: "English", es: "Spanish" },
+      start: "Transcribe",
+      again: "Transcribe again",
+      cancel: "Cancel transcription",
+      loading: "Checking and loading the model…",
+      transcribing: "Transcribing. This can take a while.",
+      progress: "Progress",
+      done: "Transcript ready.",
+      noSpeech: "The model found no speech in this recording.",
+      warning:
+        "This transcript was created by a local AI model. It can miss words, get them wrong, or include words nobody said. Play the recording to check anything important, such as medicines, doses, and instructions.",
+      gap: (from, until) =>
+        `The audio from ${from} to ${until} is missing or damaged, so it has no transcript.`,
+      errors: {
+        locked: "The recording was locked, so transcription stopped.",
+        noAudio: "This recording has no audio that the app can read.",
+        outOfMemory: "There is not enough free memory. Close other apps, then try again.",
+        failed: "Transcription failed. The recording was not changed. Try again.",
+        recording:
+          "Recording comes first, so transcription stopped. Try again after you finish recording.",
+        busy: "The app is still using the model. Try again in a moment.",
+        canceled: "Transcription canceled. The recording was not changed.",
+        notInstalled: "Import the model under “Transcription model” first.",
+        changed:
+          "The saved model is damaged or was changed. Replace it under “Transcription model,” then try again.",
+        unsafeLocation:
+          "The app found a link or an unexpected item where the model belongs. The README explains where to look.",
+        storage:
+          "The app could not read its copy of the model. Check the folder permissions, then try again.",
+      },
+    },
     model: {
       heading: "Transcription model",
       about:
-        "The app cannot transcribe yet, but you can add the model it will use. Download ggml-large-v3-turbo.bin (1.6 GB), then import it here. The README links to the file. The app keeps its own copy.",
+        "The app needs this model to transcribe. Download ggml-large-v3-turbo.bin (1.6 GB), then import it here. The README links to the file. The app keeps its own copy.",
       missing: "No model has been added.",
       present: "A model file is saved. Check it to make sure it is complete and unchanged.",
       import: "Import model…",
@@ -613,10 +672,48 @@ export const messages: Record<Language, Messages> = {
         deleted: "Grabación eliminada.",
       },
     },
+    transcription: {
+      heading: "Transcripción de la grabación",
+      temporary:
+        "La aplicación todavía no guarda transcripciones. Cuando la grabación se bloquea, la transcripción se detiene y el texto se borra. Mientras la reproduce, sigue desbloqueada.",
+      spoken: "Idioma que se habló en la consulta",
+      wrongLanguage: "Si elige el idioma equivocado, el texto puede salir traducido.",
+      languages: { auto: "Detectar inglés o español", en: "Inglés", es: "Español" },
+      start: "Transcribir",
+      again: "Transcribir de nuevo",
+      cancel: "Cancelar transcripción",
+      loading: "Comprobando y cargando el modelo…",
+      transcribing: "Transcribiendo. Puede tardar.",
+      progress: "Avance",
+      done: "La transcripción está lista.",
+      noSpeech: "El modelo no encontró voz en la grabación.",
+      warning:
+        "Un modelo de IA local creó esta transcripción. Puede omitir palabras, equivocarse o incluir palabras que nadie dijo. Escuche la grabación para comprobar todo lo importante, como medicinas, dosis e indicaciones.",
+      gap: (from, until) =>
+        `El audio de ${from} a ${until} falta o está dañado, así que no tiene transcripción.`,
+      errors: {
+        locked: "La grabación se bloqueó, así que se detuvo la transcripción.",
+        noAudio: "La grabación no tiene audio que la aplicación pueda leer.",
+        outOfMemory:
+          "No hay suficiente memoria libre. Cierre otras aplicaciones e inténtelo de nuevo.",
+        failed: "La transcripción falló. La grabación no cambió. Inténtelo de nuevo.",
+        recording:
+          "La grabación tiene prioridad, así que se detuvo la transcripción. Cuando termine de grabar, inténtelo de nuevo.",
+        busy: "La aplicación todavía está usando el modelo. Inténtelo de nuevo en un momento.",
+        canceled: "Transcripción cancelada. La grabación no cambió.",
+        notInstalled: "Primero importe el modelo en «Modelo de transcripción».",
+        changed:
+          "El modelo guardado está dañado o cambió. Reemplácelo en «Modelo de transcripción» e inténtelo de nuevo.",
+        unsafeLocation:
+          "Hay un enlace o un elemento inesperado en el lugar del modelo. El archivo README explica dónde buscar.",
+        storage:
+          "No se pudo leer la copia del modelo. Revise los permisos de la carpeta e inténtelo de nuevo.",
+      },
+    },
     model: {
       heading: "Modelo de transcripción",
       about:
-        "La aplicación todavía no transcribe, pero ya puede agregar el modelo que usará. Descargue ggml-large-v3-turbo.bin (1.6 GB) e impórtelo aquí. El enlace está en el archivo README. La aplicación guarda su propia copia.",
+        "Para transcribir, la aplicación necesita este modelo. Descargue ggml-large-v3-turbo.bin (1.6 GB) e impórtelo aquí. El enlace está en el archivo README. La aplicación guarda su propia copia.",
       missing: "No hay ningún modelo.",
       present: "Hay un modelo guardado. Compruebe que esté completo y sin cambios.",
       import: "Importar modelo…",

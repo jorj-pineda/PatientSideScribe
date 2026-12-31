@@ -7,9 +7,10 @@ task and replay the moment it came up.
 **Status: early development, before version 0.1.** The desktop app can record a visit in
 English or Spanish after you confirm that everyone agreed. It saves the audio in
 an encrypted folder. You can list, play, and delete those recordings in the app.
-It does not transcribe yet, but you can add the
-[model](#add-the-transcription-model) it will use. It also shows one fictional visit. Recording and
-playback have been tested only with synthetic audio, so do not rely on the app for
+After you add the [model](#add-the-transcription-model), it can also
+[transcribe](#transcribe-a-recording) a recording on your computer, but it cannot save
+the transcript yet. It also shows one fictional visit. Recording, playback, and
+transcription have been tested only with synthetic audio, so do not rely on the app for
 a real appointment.
 Version 0.1 will support macOS and Windows. Android and iPhone will come later
 and work without a computer. Release dates and device requirements are open.
@@ -29,9 +30,9 @@ on this device when local storage is available.
 The Rust build also compiles whisper.cpp, so install [CMake](https://cmake.org/download/).
 On Windows, install [LLVM](https://github.com/llvm/llvm-project/releases) too.
 If the build cannot find `libclang`, set `LIBCLANG_PATH` to LLVM's `bin` folder.
-The app does not use whisper.cpp yet.
+The app uses whisper.cpp to transcribe.
 
-To check playback, consent, and model setup in a browser, install the headless Chromium browser with
+To check playback, consent, model setup, and transcription in a browser, install the headless Chromium browser with
 `npx playwright install chromium --only-shell` after `npm ci`.
 Run `npm run test:playback`. The test starts its own local server.
 
@@ -47,8 +48,9 @@ no optional features, which leaves out Metal and other GPU support.
 | Windows x64 | Any with SSE4.2 | `GGML_SSE42=ON`. AVX, AVX2, BMI2, FMA, and F16C are off. |
 
 Both use `GGML_NATIVE=OFF`. We do not test Intel Macs or Windows on Arm.
-We have not measured transcription speed with these flags. The Windows build may be slow
-because whisper.cpp keeps much of its faster x64 code for AVX and newer.
+We have timed transcription only with short synthetic clips on [one Mac](models/README.md#test-transcription).
+The Windows build may be slow because whisper.cpp keeps much of its faster x64 code
+for AVX and newer.
 
 Run Cargo inside this repository so it reads the file. After changing a flag, run
 `cargo clean --manifest-path src-tauri/Cargo.toml -p whisper-rs-sys`.
@@ -183,8 +185,7 @@ unreadable, so keep the folder together if you move it.
 
 ## Add the transcription model
 
-The app cannot transcribe yet. You can already add the model it will use,
-Whisper Large-v3 Turbo.
+The app needs Whisper Large-v3 Turbo to transcribe. It accepts no other model.
 
 1. Download [ggml-large-v3-turbo.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin) (1.6 GB)
    in your browser. The app never downloads it. After this step you can work offline.
@@ -208,6 +209,33 @@ The app keeps its copy in this folder, separate from your visits:
 To remove the model, quit the app and delete that folder. This does not affect recordings.
 Backup software may copy the model. If the app crashes during an import,
 a file named `import-….part` can stay there until the next import.
+
+## Transcribe a recording
+
+1. Unlock the recording under **Your recordings**.
+2. Choose the language that people spoke. It does not have to match the interface.
+   **Detect English or Spanish** decides again about every 30 seconds and takes longer.
+   If you choose the wrong language, the text can come out translated.
+3. Select **Transcribe**. You can play the recording while you wait, or cancel.
+4. Check anything important against the recording. The model can miss words, get
+   them wrong, or include words nobody said. The app never corrects its text.
+
+Each line shows when it was said, using the same times as playback. If audio is missing or
+damaged, the transcript shows that range as a gap. The model never hears the gap,
+and no line continues across it.
+
+**The app cannot save transcripts yet.** The text stays in memory while the recording
+is unlocked. When the recording locks, transcription stops and the text is gone. The
+recording still locks after 5 minutes unless you play it or use the controls, so play
+it during a long transcription. You cannot select a line to play it yet.
+
+Starting a recording also stops transcription. The app drops the recording's key at once.
+The model can take a few more seconds to finish its current step and free its memory.
+Until then, the app says that the model is in use.
+
+Loading the model checks all 1.6 GB again and briefly holds two copies in memory.
+Expect the app to use almost 4 GB at that moment. We have not tested a computer
+with 8 GB.
 
 ## Try the encrypted sample copy
 
@@ -282,8 +310,8 @@ outside the app.
 ## How we plan to build it
 
 Tauri v2 will host a React and TypeScript interface. Rust will manage recording,
-storage, and local processing. We plan to use [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
-for transcription and evaluate [llama.cpp](https://github.com/ggml-org/llama.cpp)
+storage, and local processing. We use [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+for transcription and plan to evaluate [llama.cpp](https://github.com/ggml-org/llama.cpp)
 for summaries. [AutoSubs](https://github.com/tmoroney/auto-subs) inspired the desktop design.
 
 We'll test open-source default models on computers with 8 GB of RAM and
