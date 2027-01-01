@@ -3,7 +3,9 @@
 // that apps write to, and the system log.
 //
 // It never records or plays. Files that come and go while the app runs, memory,
-// swap, and compressed copies are out of its reach.
+// swap, and compressed copies are out of its reach. On Windows it reads only the
+// Application event log. macOS closes the app with SIGTERM, Windows by closing
+// its window.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -28,11 +30,19 @@ const labels = {
   unlocked: "You stopped this recording.",
 };
 
-const library = path.join(os.homedir(), "Patient Side Scribe");
-const temp = fs.realpathSync.native(os.tmpdir());
-const roots = windows
-  ? [library, process.env.LOCALAPPDATA, process.env.APPDATA, temp]
-  : [library, path.join(os.homedir(), "Library"), path.dirname(temp), "/private/tmp"];
+// Windows can shorten these paths, and the scan compares them.
+const real = folder => fs.realpathSync.native(folder);
+const library = path.join(real(os.homedir()), "Patient Side Scribe");
+const visitFolder = path.join(library, "visits", visitId);
+const temp = real(os.tmpdir());
+const appData = windows
+  ? [process.env.LOCALAPPDATA, process.env.APPDATA].map(real)
+  : [path.join(real(os.homedir()), "Library")];
+const roots = [library, ...appData, windows ? temp : path.dirname(temp)];
+if (!windows) roots.push("/private/tmp");
+const webviewData = windows
+  ? path.join(appData[0], identifier, "EBWebView")
+  : path.join(appData[0], "WebKit", identifier);
 
 const texts = {
   passphrase,
@@ -49,57 +59,84 @@ const needles = [
     [name, Buffer.from(text, "utf16le")],
   ]),
   ["audio samples", samples],
-  ["WAV format", Buffer.from("WAVEfmt ")],
 ];
 
 function readableIn(bytes) {
-  return new Set(needles.filter(([, needle]) => bytes.includes(needle)).map(([name]) => name));
+  const names = new Set(needles.filter(([, needle]) => bytes.includes(needle)).map(([name]) => name));
+  for (let at = bytes.indexOf("RIFF"); at >= 0; at = bytes.indexOf("RIFF", at + 1)) {
+    if (bytes.toString("latin1", at + 8, at + 12) === "WAVE") names.add("WAV audio");
+  }
+  return [...names];
+}
+
+function isInside(folder, file) {
+  return file === folder || file.startsWith(folder + path.sep);
 }
 
 /** Everything in the app's own folders, and whatever changed elsewhere. */
-function scan(since) {
-  const result = { found: [], webviewFiles: 0, files: 0, unreadable: [] };
+function scanOnce(since) {
+  const result = { read: [], found: [], fromWebview: 0, unreadable: [], ownUnreadable: [] };
   const seen = new Set();
   const visit = file => {
     if (seen.has(file)) return;
     seen.add(file);
-    const own = file.includes(identifier) || file.startsWith(library);
+    const own = isInside(library, file) || file.includes(identifier);
+    // The library names the visit's folder after the visit.
+    const name = isInside(visitFolder, file) ? file.slice(visitFolder.length) : file;
+    const report = names => {
+      if (names.length > 0) result.found.push(`${file}: ${names.join(", ")}`);
+    };
     try {
       const stat = fs.lstatSync(file);
+      report(readableIn(Buffer.from(name)).map(what => `${what} in its name`));
       if (stat.isDirectory()) {
-        for (const name of fs.readdirSync(file)) visit(path.join(file, name));
+        for (const entry of fs.readdirSync(file)) visit(path.join(file, entry));
         return;
       }
-      if (!stat.isFile() || (!own && Math.max(stat.mtimeMs, stat.ctimeMs) < since)) return;
-      const names = readableIn(fs.readFileSync(file));
-      if (!file.startsWith(library)) {
-        for (const name of readableIn(Buffer.from(file))) names.add(`${name} in its name`);
-      }
-      result.files += 1;
-      if (file.includes(identifier)) result.webviewFiles += 1;
-      if (names.size > 0) result.found.push(`${file}: ${[...names].join(", ")}`);
+      const changed = Math.max(stat.mtimeMs, stat.ctimeMs) >= since;
+      if (!stat.isFile() || (!own && !changed)) return;
+      report(readableIn(fs.readFileSync(file)));
+      result.read.push(file);
+      if (changed && isInside(webviewData, file)) result.fromWebview += 1;
     } catch (error) {
-      if (error.code === "ENOENT") return;
-      if (own) throw error;
-      result.unreadable.push(`${file} (${error.code})`);
+      if (error.code === "ENOENT" && !roots.includes(file)) return;
+      (own || roots.includes(file) ? result.ownUnreadable : result.unreadable).push(`${file} (${error.code})`);
     }
   };
   roots.forEach(visit);
   return result;
 }
 
-/** Proves that the scan finds each kind of data in a folder that it covers. */
+/** Tries again while another process holds a file. */
+async function scan(since) {
+  let result = scanOnce(since);
+  for (let retry = 0; retry < 3 && result.unreadable.length + result.ownUnreadable.length > 0; retry += 1) {
+    await sleep(5000);
+    result = scanOnce(since);
+  }
+  if (result.ownUnreadable.length > 0) throw new Error(`Could not read:\n${result.ownUnreadable.join("\n")}`);
+  return result;
+}
+
+/** Proves that the scan finds each kind of data under every root. */
 function checkScan(since) {
-  const folder = fs.mkdtempSync(path.join(temp, "planted-"));
-  needles.forEach(([, needle], index) => {
-    fs.writeFileSync(path.join(folder, `${index}.log`), Buffer.concat([Buffer.from("log: "), needle]));
+  const wav = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVE")]);
+  const planted = [...needles, ["WAV audio", wav]];
+  const folders = roots.map(root => fs.mkdtempSync(path.join(root, "planted-")));
+  const expected = folders.flatMap(folder => {
+    const named = path.join(folder, passphrase);
+    fs.mkdirSync(named);
+    const contents = planted.map(([name, bytes], index) => {
+      const file = path.join(folder, `${index}.log`);
+      fs.writeFileSync(file, Buffer.concat([Buffer.from("log: "), bytes]));
+      return `${file}: ${name}`;
+    });
+    return [`${named}: passphrase in its name`, ...contents];
   });
-  const { found } = scan(since);
-  needles.forEach(([name], index) => {
-    const expected = path.join(path.basename(folder), `${index}.log: ${name}`);
-    if (!found.some(line => line.endsWith(expected))) throw new Error(`The scan missed: ${name}`);
-  });
-  fs.rmSync(folder, { recursive: true });
+  const { found } = scanOnce(since);
+  const missed = expected.filter(line => !found.includes(line));
+  if (missed.length > 0) throw new Error(`The scan missed:\n${missed.join("\n")}`);
+  for (const folder of folders) fs.rmSync(folder, { recursive: true });
 }
 
 async function until(what, attempt) {
@@ -135,14 +172,15 @@ async function unlockOnMac(pid) {
   });
 }
 
-function systemLog() {
+function systemLog(since) {
   const options = { maxBuffer: 1024 ** 3 };
   if (windows) {
     const recent = "/q:*[System[TimeCreated[timediff(@SystemTime) <= 1200000]]]";
     return execFileSync("wevtutil", ["qe", "Application", recent, "/f:text"], options);
   }
   const ours = 'process == "patient-side-scribe" OR process BEGINSWITH "com.apple.WebKit"';
-  const args = ["show", "--last", "20m", "--info", "--debug", "--predicate", ours];
+  const start = `@${Math.floor(since / 1000)}`;
+  const args = ["show", "--start", start, "--info", "--debug", "--predicate", ours];
   const log = execFileSync("/usr/bin/log", args, options);
   if (!log.includes("patient-side-scribe")) throw new Error("The system log has no app entries.");
   return log;
@@ -150,13 +188,13 @@ function systemLog() {
 
 const since = Date.now() - 2000;
 if (fs.existsSync(library)) throw new Error("This runner already has a library.");
+const fixture = path.join(repo, "fixtures/synthetic-recording", visitId);
+fs.cpSync(fixture, visitFolder, { recursive: true });
 checkScan(since);
-fs.cpSync(path.join(repo, "fixtures/synthetic-recording", visitId), path.join(library, "visits", visitId), {
-  recursive: true,
-});
 
 const printed = path.join(temp, "patient-side-scribe-output");
 const output = fs.openSync(printed, "w");
+const launched = Date.now();
 const app = spawn(executable, { stdio: ["ignore", output, output] });
 const closed = new Promise((resolve, reject) => app.once("error", reject).once("exit", resolve));
 try {
@@ -169,9 +207,10 @@ try {
   console.log("The installed app unlocked the synthetic recording.");
   // Lets the webview save what it wants to keep.
   await sleep(5000);
+  if (app.exitCode !== null || app.signalCode !== null) throw new Error("The app ended by itself.");
   // Without /F, this closes the window as a patient would.
   if (windows) execFileSync("taskkill", ["/PID", String(app.pid)]);
-  else app.kill();
+  else if (!app.kill()) throw new Error("The app was already gone.");
   await Promise.race([
     closed,
     sleep(30_000, undefined, { ref: false }).then(() => {
@@ -184,13 +223,18 @@ try {
 // Helper processes write their last files after the app is gone.
 await sleep(5000);
 
-const { found, files, webviewFiles, unreadable } = scan(since);
-for (const name of readableIn(systemLog())) found.push(`system log: ${name}`);
-console.log(`Scanned the system log and ${files} files, ${webviewFiles} of them in the app's own data folders.`);
-if (unreadable.length > 0) {
-  console.log(`Could not read ${unreadable.length} paths outside the app's folders:\n${unreadable.join("\n")}`);
-}
-if (webviewFiles === 0) throw new Error("The webview left no data, so its folder may have moved.");
+const { read, found, fromWebview, unreadable } = await scan(launched);
+for (const name of readableIn(systemLog(launched))) found.push(`system log: ${name}`);
+const required = [printed, ...fs.readdirSync(fixture).map(name => path.join(visitFolder, name))];
+const missing = required.filter(file => !read.includes(file));
+
+console.log(`Scanned the system log and ${read.length} files. The webview wrote ${fromWebview} of them in this run.`);
 if (found.length > 0) throw new Error(`Readable visit data:\n${found.join("\n")}`);
-console.log("No readable visit data found.");
+if (missing.length > 0) throw new Error(`Not scanned:\n${missing.join("\n")}`);
+if (fromWebview === 0) throw new Error(`The webview wrote nothing in ${webviewData}.`);
+if (unreadable.length > 0) {
+  console.log(`Incomplete: ${unreadable.length} paths outside the app's folders stayed unreadable:`);
+  console.log(unreadable.join("\n"));
+}
+console.log("No readable visit data in the files that were scanned.");
 process.exit();
