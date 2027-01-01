@@ -14,7 +14,11 @@ function Get-WfpAuditSetting {
   $csv = & auditpol /get /subcategory:$wfpSubcategory /r
   if ($LASTEXITCODE -ne 0) { throw "auditpol /get failed with $LASTEXITCODE." }
   $row = $csv | ConvertFrom-Csv | Select-Object -First 1
-  return $row.'Inclusion Setting'
+  $setting = $row.'Inclusion Setting'
+  if ($setting -notin @('No Auditing', 'Success', 'Failure', 'Success and Failure')) {
+    throw "Unexpected WFP audit setting: '$setting'"
+  }
+  return $setting
 }
 
 function Set-WfpAuditSetting([string]$Setting) {
@@ -24,12 +28,29 @@ function Set-WfpAuditSetting([string]$Setting) {
   if ($LASTEXITCODE -ne 0) { throw "auditpol /set failed with $LASTEXITCODE." }
 }
 
+function Test-LoopbackOrUnspecified([string]$Address) {
+  if ([string]::IsNullOrWhiteSpace($Address)) { return $false }
+  $ip = $null
+  if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$ip)) { return $false }
+  if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+  return [System.Net.IPAddress]::IsLoopback($ip) -or
+    $ip.Equals([System.Net.IPAddress]::Any) -or
+    $ip.Equals([System.Net.IPAddress]::IPv6Any)
+}
+
 function Get-OutboundWfpEvents([datetime]$Since) {
-  $events = @(Get-WinEvent -FilterHashtable @{
-    LogName   = 'Security'
-    Id        = 5156, 5157
-    StartTime = $Since
-  } -ErrorAction SilentlyContinue)
+  $events = @()
+  try {
+    $events = @(Get-WinEvent -FilterHashtable @{
+      LogName   = 'Security'
+      Id        = 5156, 5157
+      StartTime = $Since
+    } -ErrorAction Stop)
+  } catch {
+    if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') {
+      throw
+    }
+  }
 
   $results = @()
   foreach ($ev in $events) {
@@ -40,7 +61,7 @@ function Get-OutboundWfpEvents([datetime]$Since) {
     }
     if ($data['Direction'] -ne '%%14593') { continue }
     $dest = $data['DestAddress']
-    if ($dest -in @('127.0.0.1', '::1', '0.0.0.0', '::')) { continue }
+    if (Test-LoopbackOrUnspecified $dest) { continue }
     $results += [pscustomobject]@{
       TimeCreated = $ev.TimeCreated
       EventId     = $ev.Id
