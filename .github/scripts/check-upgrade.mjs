@@ -11,6 +11,8 @@
 // The older app uses the same steps, so renaming a control in them fails this
 // check on the pull request and on the first push to main. The next push passes,
 // because CI uploads the installers before this check and a failed run counts.
+// That can hide a real failure too, so explain a failure on main before the next
+// merge. Pull requests run this only with "[installers]" in the title.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -50,7 +52,9 @@ async function github(where) {
 async function downloadOldInstaller() {
   const query = "branch=main&event=push&status=completed&per_page=20";
   const { workflow_runs: runs } = await (await github(`workflows/ci.yml/runs?${query}`)).json();
-  for (const run of runs) {
+  // Running an old build again must not test a downgrade.
+  const earlier = runs.filter(run => run.run_number < Number(process.env.GITHUB_RUN_NUMBER));
+  for (const run of earlier) {
     const { artifacts } = await (await github(`runs/${run.id}/artifacts`)).json();
     const artifact = artifacts.find(
       ({ name, expired }) => !expired && name.endsWith(windows ? "-setup.exe" : ".dmg"),
@@ -62,7 +66,7 @@ async function downloadOldInstaller() {
     return file;
   }
   // GitHub deletes installers after 90 days. This run uploaded new ones.
-  throw new Error("No earlier push to main has an installer. The next push will have this one.");
+  throw new Error("No earlier push to main has an installer. The next push to main will have one.");
 }
 
 function install(installer) {
@@ -86,7 +90,7 @@ async function uninstall() {
   // The uninstaller moves itself elsewhere and finishes in the background.
   execFileSync(path.join(folder, "uninstall.exe"), ["/S"]);
   await until("uninstall", () => {
-    if (fs.existsSync(folder)) throw new Error("The app is still installed.");
+    if (fs.existsSync(folder)) throw new Error(`Still installed: ${fs.readdirSync(folder).join(", ")}`);
   });
   await sleep(5000);
 }
