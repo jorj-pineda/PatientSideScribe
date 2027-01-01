@@ -128,7 +128,12 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 10
         run: ./.github/scripts/check-network-windows.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
-      - name: Upgrade the app that main last built and keep its library
+      - uses: actions/upload-artifact@v7
+        with:
+          path: src-tauri/target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.bundle == 'dmg' && 'dmg' || 'exe' }}
+          archive: false
+          if-no-files-found: error
+      - name: Upgrade the app from an earlier build and keep its library
         timeout-minutes: 15
         shell: bash
         env:
@@ -149,8 +154,3 @@ jobs:
           $setup = Start-Process (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe) -ArgumentList '/S' -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "The installer exited with $($setup.ExitCode)." }
           node .github/scripts/check-installed-data.mjs (Join-Path $env:LOCALAPPDATA 'Patient Side Scribe/patient-side-scribe.exe')
-      - uses: actions/upload-artifact@v7
-        with:
-          path: src-tauri/target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.bundle == 'dmg' && 'dmg' || 'exe' }}
-          archive: false
-          if-no-files-found: error

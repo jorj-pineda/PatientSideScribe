@@ -1,14 +1,16 @@
-// Installs the app that the last successful push to main built, sets up a
-// library in it, and adds a synthetic recording. Then installs the new app over
-// it. Fails if that changes any file in the library, or if the new app cannot
-// unlock the library or the recording. Afterward, removing the app must leave
-// the library alone.
+// Installs the app that an earlier push to main built, sets up a library in it,
+// and adds a synthetic recording. Then installs the new app over it. Fails if
+// that changes any file in the library, or if the new app cannot unlock the
+// library or the recording. Afterward, removing the app must leave the library
+// alone. On macOS that only deletes the app, as a patient would.
 //
 // It never records, so it does not show whether the microphone permission
-// survives an upgrade. Both builds can have the same version number.
+// survives an upgrade. Both builds can have the same version number. Setup runs
+// without its window on Windows.
 //
 // The older app uses the same steps, so renaming a control in them fails this
-// check until main has the new name.
+// check on the pull request and on the first push to main. The next push passes,
+// because CI uploads the installers before this check and a failed run counts.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -28,13 +30,16 @@ import {
 } from "./drive-app.mjs";
 
 const newInstaller = process.argv[2];
+const token = process.env.GITHUB_TOKEN;
+// The apps and installers started below would inherit it.
+delete process.env.GITHUB_TOKEN;
 const folder = windows
   ? path.join(process.env.LOCALAPPDATA, "Patient Side Scribe")
   : "/Applications/Patient Side Scribe.app";
 const executable = path.join(folder, windows ? "patient-side-scribe.exe" : "Contents/MacOS/patient-side-scribe");
 
 async function github(where) {
-  const headers = { authorization: `Bearer ${process.env.GITHUB_TOKEN}` };
+  const headers = { authorization: `Bearer ${token}` };
   const url = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/actions/${where}`;
   const response = await fetch(url, { headers });
   if (!response.ok) throw new Error(`GitHub answered ${response.status} for ${where}.`);
@@ -43,15 +48,21 @@ async function github(where) {
 
 /** Only pushes to this repository count, so a fork cannot supply the app. */
 async function downloadOldInstaller() {
-  const query = "branch=main&event=push&status=success&per_page=1";
-  const { workflow_runs: [run] } = await (await github(`workflows/ci.yml/runs?${query}`)).json();
-  const { artifacts } = await (await github(`runs/${run.id}/artifacts`)).json();
-  const [artifact] = artifacts.filter(({ name }) => name.endsWith(windows ? "-setup.exe" : ".dmg"));
-  if (!artifact) throw new Error(`Run ${run.id} has no installer for this system.`);
-  const file = path.join(temp, `old-${artifact.name}`);
-  fs.writeFileSync(file, Buffer.from(await (await github(`artifacts/${artifact.id}/zip`)).arrayBuffer()));
-  console.log(`Upgrading from ${run.head_sha}.`);
-  return file;
+  const query = "branch=main&event=push&status=completed&per_page=20";
+  const { workflow_runs: runs } = await (await github(`workflows/ci.yml/runs?${query}`)).json();
+  for (const run of runs) {
+    const { artifacts } = await (await github(`runs/${run.id}/artifacts`)).json();
+    const artifact = artifacts.find(
+      ({ name, expired }) => !expired && name.endsWith(windows ? "-setup.exe" : ".dmg"),
+    );
+    if (!artifact) continue;
+    const file = path.join(temp, `old-${artifact.name}`);
+    fs.writeFileSync(file, Buffer.from(await (await github(`artifacts/${artifact.id}/zip`)).arrayBuffer()));
+    console.log(`Upgrading from ${run.head_sha}.`);
+    return file;
+  }
+  // GitHub deletes installers after 90 days. This run uploaded new ones.
+  throw new Error("No earlier push to main has an installer. The next push will have this one.");
 }
 
 function install(installer) {
@@ -75,7 +86,7 @@ async function uninstall() {
   // The uninstaller moves itself elsewhere and finishes in the background.
   execFileSync(path.join(folder, "uninstall.exe"), ["/S"]);
   await until("uninstall", () => {
-    if (fs.existsSync(executable)) throw new Error("The app is still installed.");
+    if (fs.existsSync(folder)) throw new Error("The app is still installed.");
   });
   await sleep(5000);
 }
@@ -114,12 +125,12 @@ if (windows && hash(executable) === old) throw new Error("Setup did not replace 
 expectSame("The upgrade", before);
 
 await runApp(executable, [...unlockLibrary, ...unlock]);
+expectSame("The new app", before);
 console.log("After the upgrade, the library and the recording unlocked.");
 
-const used = snapshot();
 await uninstall();
-expectSame("Removing the app", used);
-console.log(`Removing the app kept ${used.split("\n").length} library files.`);
+expectSame("Removing the app", before);
+console.log(`Removing the app kept ${before.split("\n").length} library files.`);
 if (!fs.existsSync(visitFolder)) throw new Error("The recording is gone.");
 // The next check adds its own.
 fs.rmSync(library, { recursive: true });
