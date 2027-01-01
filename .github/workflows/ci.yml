@@ -101,6 +101,10 @@ jobs:
             bundle: nsis
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    permissions:
+      contents: read
+      # To download the installer from an earlier run.
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -124,6 +128,12 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 10
         run: ./.github/scripts/check-network-windows.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
+      - name: Upgrade the app that main last built and keep its library
+        timeout-minutes: 15
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/check-upgrade.mjs src-tauri/target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.bundle == 'dmg' && 'dmg' || 'exe' }}
       - name: Look for readable visit data after using the installed macOS app
         if: runner.os == 'macOS'
         timeout-minutes: 15
