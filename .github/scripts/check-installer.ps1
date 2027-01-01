@@ -3,6 +3,9 @@
 # GitHub-hosted runner, because the app uses the real home folder.
 param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+  throw 'Run this script only on a GitHub-hosted Actions runner.'
+}
 
 $setup = Start-Process $Installer -ArgumentList '/S' -Wait -PassThru
 if ($setup.ExitCode -ne 0) { throw "The installer exited with $($setup.ExitCode)." }
