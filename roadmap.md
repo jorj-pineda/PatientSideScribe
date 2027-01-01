@@ -202,17 +202,17 @@ canceling or failing at any stage loses no audio.
 
 - [x] Document the [desktop threat model](docs/threat-model.md), including stolen and synced files,
       visible dates and lengths, lost secrets, malware, model files, and native code.
-- [ ] Audit Rust and npm dependencies in CI.
+- [x] Audit Rust and npm dependencies in CI.
 - [ ] Watch the installed app and all its child processes, including WebView2,
       with networking on, from first launch through deletion on each platform.
       Repeat offline. Any connection from the app's own code blocks the release.
       Turn off the system webview's own connections where possible. Any that
       remain must carry no visit data, appear in the release notes and the
       README, and have Jorge's approval.
-- [ ] Fail CI if the macOS or Windows build gains a network client or a Tauri
+- [x] Fail CI if the macOS or Windows build gains a network client or a Tauri
       network plugin. Check the dependencies built for each platform, because
       `Cargo.lock` also lists clients that these builds do not use.
-- [ ] Bundle WebView2 in the Windows installer so setup works offline.
+- [x] Bundle WebView2 in the Windows installer so setup works offline.
 - [ ] Search for unencrypted audio and transcript text in app folders, temporary
       files, and logs after recording, transcription, a crash, and deletion.
 - [ ] Get outside review of the consent wording and the transcript warning in

@@ -131,8 +131,9 @@ and close the warning. Then open **System Settings > Privacy & Security**, selec
 after you install a newer test build.
 
 On Windows, open the `.exe` file. If SmartScreen appears, select **More info** and
-then **Run anyway**. The app installs for the current user only. Setup downloads
-Microsoft's WebView2 component if the computer does not have it.
+then **Run anyway**. The app installs for the current user only. If the computer
+does not have Microsoft's WebView2 component, setup installs the copy inside the
+`.exe` file. Setup does not need the internet.
 
 ## Set up your library
 

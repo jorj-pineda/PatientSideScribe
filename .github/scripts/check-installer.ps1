@@ -34,6 +34,9 @@ do {
 Start-Sleep -Seconds 5
 $app.Refresh()
 if ($app.HasExited) { throw "The app exited with $($app.ExitCode)." }
+if (-not (Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe' AND ParentProcessId = $($app.Id)")) {
+  throw 'The app did not start WebView2.'
+}
 Write-Output 'The app opened its window and stayed open.'
 Stop-Process $app
 $app.WaitForExit()
