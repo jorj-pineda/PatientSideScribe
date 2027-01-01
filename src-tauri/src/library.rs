@@ -1815,7 +1815,14 @@ mod tests {
                 fs::remove_file(transcript).unwrap();
             }
             if round % 2 == 0 {
-                rig.unlock(ID).unwrap();
+                // Other tests start processes. On macOS, a process that is
+                // starting holds on to our file locks for a few milliseconds.
+                let started = Instant::now();
+                while let Err(error) = rig.unlock(ID) {
+                    assert_eq!(error, LibraryError::InUse);
+                    assert!(started.elapsed() < Duration::from_secs(5));
+                    thread::sleep(Duration::from_millis(1));
+                }
             }
         }
         println!("saved before the stop in {saved} of 60 rounds");
