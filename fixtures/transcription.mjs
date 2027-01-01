@@ -643,6 +643,27 @@ async function checkOverlap(page, labels) {
   };
   await checkMarks();
 
+  await page.emulateMedia({ forcedColors: "active" });
+  try {
+    for (const [selector, label] of [
+      [".notice", "Transcript warning"],
+      [".transcript.timed .overlap", "Overlap warning"],
+    ]) {
+      assert.ok(
+        await panel.locator(selector).first().evaluate(element => {
+          const style = getComputedStyle(element);
+          const textColor = getComputedStyle(document.body).color;
+          return ["Top", "Right", "Bottom", "Left"].every(
+            side => style[`border${side}Style`] !== "none" && style[`border${side}Color`] === textColor,
+          );
+        }),
+        `${label} should have a visible border using the system text color in forced-colors mode`,
+      );
+    }
+  } finally {
+    await page.emulateMedia({ forcedColors: null });
+  }
+
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 480 });
   const largeText = await page.addStyleTag({ content: ":root { font-size: 225% }" });

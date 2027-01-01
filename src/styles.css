@@ -620,6 +620,14 @@ h2 {
   color: var(--caution);
 }
 
+/* High contrast mode removes background fills, leaving warnings without a boundary. */
+@media (forced-colors: active) {
+  .notice,
+  .transcript.timed .overlap {
+    border: 1px solid CanvasText;
+  }
+}
+
 .transcript.timed li p.overlap,
 .transcript.timed .overlap p {
   cursor: auto;
