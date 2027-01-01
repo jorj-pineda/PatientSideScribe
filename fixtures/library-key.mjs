@@ -33,6 +33,7 @@ const cases = [
     lockedItself: "The library locked itself.",
     forgot: "I forgot my passphrase…",
     reset: "Save new passphrase",
+    cancel: "Cancel",
     resetDone: "New passphrase saved.",
     notConfirmed: "Try the new one first.",
     open: "Open",
@@ -44,6 +45,8 @@ const cases = [
     unknown: "The app cannot open this recording.",
     close: "Close recording",
     play: "Play",
+    delete: "Delete recording…",
+    openDeleteTitle: "Delete this recording?",
     deleteLocked: "Delete without opening…",
     deleteTitle: "Delete without opening?",
     keep: "Keep recording",
@@ -91,6 +94,7 @@ const cases = [
     lockedItself: "La biblioteca se bloqueó sola.",
     forgot: "Olvidé mi contraseña…",
     reset: "Guardar nueva contraseña",
+    cancel: "Cancelar",
     resetDone: "Nueva contraseña guardada.",
     notConfirmed: "Pruebe primero la nueva.",
     open: "Abrir",
@@ -102,6 +106,8 @@ const cases = [
     unknown: "No se puede abrir esta grabación.",
     close: "Cerrar la grabación",
     play: "Reproducir",
+    delete: "Eliminar la grabación…",
+    openDeleteTitle: "¿Eliminar esta grabación?",
     deleteLocked: "Eliminar sin abrir…",
     deleteTitle: "¿Eliminar sin abrir?",
     keep: "Conservar la grabación",
@@ -253,6 +259,7 @@ export async function checkLibraryKey(page) {
     const takeCalls = () => page.evaluate(() => window.calls.splice(0));
     const statusHasFocus = () =>
       page.waitForFunction(() => document.activeElement?.closest('[role="status"]'));
+    const hasFocus = locator => locator.evaluate(element => element === document.activeElement);
     const picture = name =>
       screenshots && panel.screenshot({ path: `${screenshots}/${name}-${labels.language}.png` });
     const pageHas = text => page.evaluate(t => document.body.innerText.includes(t), text);
@@ -359,6 +366,21 @@ export async function checkLibraryKey(page) {
     const opened = visits.slice(0, 2).map(({ id }) => ["open_visit", { visitId: id, passphrase: null }]);
     assert.deepEqual(await takeCalls(), opened);
 
+    // Closing the open-visit delete dialog returns focus to Delete recording….
+    const openDelete = rows.nth(1).getByRole("button", { name: labels.delete });
+    const openDialog = page.getByRole("dialog", { name: labels.openDeleteTitle });
+    await openDelete.focus();
+    await page.keyboard.press("Enter");
+    await openDialog.waitFor();
+    await page.keyboard.press("Escape");
+    await openDialog.waitFor({ state: "hidden" });
+    assert.ok(await hasFocus(openDelete));
+    await openDelete.click();
+    await openDialog.waitFor();
+    await openDialog.getByRole("button", { name: labels.keep }).click();
+    await openDialog.waitFor({ state: "hidden" });
+    assert.ok(await hasFocus(openDelete));
+
     await button("lock").click();
     await sees(labels.locked);
     assert.equal(await line.count(), 0);
@@ -374,7 +396,11 @@ export async function checkLibraryKey(page) {
     await statusHasFocus();
 
     // An older recording opens with its own passphrase while the library is locked.
-    await rows.nth(2).getByRole("button", { name: labels.older }).click();
+    const olderTrigger = rows.nth(2).getByRole("button", { name: labels.older });
+    await olderTrigger.click();
+    await rows.nth(2).getByRole("button", { name: labels.cancel, exact: true }).click();
+    assert.ok(await hasFocus(olderTrigger));
+    await olderTrigger.click();
     const older = rows.nth(2).getByLabel(labels.olderPassphrase);
     await older.fill(olderPassphrase);
     await rows.nth(2).getByRole("button", { name: labels.olderSubmit, exact: true }).click();
@@ -383,6 +409,9 @@ export async function checkLibraryKey(page) {
     await line.waitFor({ state: "detached" });
 
     // A forgotten passphrase, with a typing mistake first.
+    await button("forgot").click();
+    await button("cancel").click();
+    assert.ok(await hasFocus(button("forgot")));
     await button("forgot").click();
     await field("code").fill("0000-0000");
     await fillNew(newPassphrase);
@@ -423,16 +452,24 @@ export async function checkLibraryKey(page) {
     }
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    assert.ok(await hasFocus(remove));
+    await remove.click();
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: labels.keep }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await hasFocus(remove));
     assert.deepEqual(await takeCalls(), []);
     await page.evaluate(() => (window.fail.delete_locked_visit = "inUse"));
     await remove.click();
     await dialog.getByRole("button", { name: labels.confirmDelete }).click();
     await page.getByText(labels.inUse).waitFor();
+    await statusHasFocus();
     assert.equal(await rows.count(), 4);
     await page.evaluate(() => (window.fail = {}));
     await remove.click();
     await dialog.getByRole("button", { name: labels.confirmDelete }).click();
     await page.getByText(labels.deleted).waitFor();
+    await statusHasFocus();
     assert.equal(await rows.count(), 3);
     const deletion = ["delete_locked_visit", { visitId: visits[3].id }];
     assert.deepEqual(await takeCalls(), [deletion, deletion]);

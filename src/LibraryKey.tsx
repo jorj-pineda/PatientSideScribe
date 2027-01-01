@@ -35,6 +35,8 @@ export function LibraryKey({
   const [message, setMessage] = useState<KeyMessage | null>(null);
   const partRef = useRef<HTMLDivElement>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
+  const forgotButton = useRef<HTMLButtonElement>(null);
+  const restoreForgotFocus = useRef(false);
   const wasUnlocked = useRef(false);
   const view = status.state === "known" ? status.view : null;
   const keyState = view?.keyState;
@@ -47,6 +49,12 @@ export function LibraryKey({
     if (!message || (focused !== document.body && !partRef.current?.contains(focused))) return;
     messageRef.current?.focus();
   }, [message]);
+
+  useEffect(() => {
+    if (resetting || !restoreForgotFocus.current) return;
+    restoreForgotFocus.current = false;
+    forgotButton.current?.focus();
+  }, [resetting]);
 
   useEffect(() => {
     if (!view) return;
@@ -235,6 +243,7 @@ export function LibraryKey({
               </button>
               {keyState === "ready" && (
                 <button
+                  ref={forgotButton}
                   type="button"
                   onClick={() => {
                     setMessage(null);
@@ -263,6 +272,7 @@ export function LibraryKey({
                 <button
                   type="button"
                   onClick={() => {
+                    restoreForgotFocus.current = true;
                     setMessage(null);
                     setResetting(false);
                   }}
