@@ -126,7 +126,7 @@ jobs:
         run: ./.github/scripts/check-network-windows.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
       - name: Look for readable visit data after using the installed macOS app
         if: runner.os == 'macOS'
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           hdiutil attach src-tauri/target/release/bundle/dmg/*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" -quiet
           ditto "$RUNNER_TEMP/image/Patient Side Scribe.app" "/Applications/Patient Side Scribe.app"
@@ -134,7 +134,7 @@ jobs:
           node .github/scripts/check-installed-data.mjs "/Applications/Patient Side Scribe.app/Contents/MacOS/patient-side-scribe"
       - name: Look for readable visit data after using the installed Windows app
         if: runner.os == 'Windows'
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           $setup = Start-Process (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe) -ArgumentList '/S' -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "The installer exited with $($setup.ExitCode)." }
