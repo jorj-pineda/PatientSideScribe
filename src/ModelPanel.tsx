@@ -41,6 +41,8 @@ export function ModelPanel({
 }) {
   const text = modelText(language, kind);
   const { file, task, message } = setup;
+  const importLabel = file === "missing" ? text.import : text.replace;
+  const buttonName = (action: string) => `${action}, ${text.heading}`;
   const panelRef = useRef<HTMLElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const headingId = useId();
@@ -113,28 +115,41 @@ export function ModelPanel({
 
       <div className="actions">
         {task ? (
-          <button type="button" onClick={() => void cancelModelTask()}>
+          <button
+            type="button"
+            aria-label={buttonName(text.cancel)}
+            onClick={() => void cancelModelTask()}
+          >
             {text.cancel}
           </button>
         ) : (
           <>
             {file === "unavailable" && (
-              <button type="button" onClick={lookAgain}>
+              <button
+                type="button"
+                aria-label={buttonName(text.lookAgain)}
+                onClick={lookAgain}
+              >
                 {text.lookAgain}
               </button>
             )}
             {file === "present" && (
-              <button type="button" onClick={() => void run("verifying", verifyModel, "verified")}>
+              <button
+                type="button"
+                aria-label={buttonName(text.verify)}
+                onClick={() => void run("verifying", verifyModel, "verified")}
+              >
                 {text.verify}
               </button>
             )}
             {(file === "missing" || file === "present") && (
               <button
                 type="button"
+                aria-label={buttonName(importLabel)}
                 className={file === "missing" ? "primary" : undefined}
                 onClick={() => void run("importing", importModel, "imported")}
               >
-                {file === "missing" ? text.import : text.replace}
+                {importLabel}
               </button>
             )}
           </>

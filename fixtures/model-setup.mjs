@@ -107,7 +107,9 @@ export async function checkModelSetup(page) {
     await page.goto("/");
     await page.getByRole("radio", { name: labels.language }).check();
     const panel = page.getByRole("region", { name: labels.region });
-    const button = name => panel.getByRole("button", { name: labels[name], exact: true });
+    const button = (action, heading = labels.region) =>
+      page.getByRole("button", { name: `${labels[action]}, ${heading}`, exact: true });
+    const optionalButton = action => button(action, labels.overlapRegion);
     const status = panel.getByRole("status");
     const finish = error => page.evaluate(result => window.finishTask(result), error);
     const seesStatus = text => status.getByText(text).waitFor();
@@ -119,6 +121,7 @@ export async function checkModelSetup(page) {
     // Nothing is claimed about a model that has not been added.
     await seesStatus(labels.missing);
     assert.equal(await button("verify").count(), 0);
+    await optionalButton("import").waitFor();
     await picture("missing");
 
     // Works from the keyboard, and shows only Cancel while it runs.
@@ -159,7 +162,8 @@ export async function checkModelSetup(page) {
       ["wrongFile", labels.overlapWrongFile],
       [undefined, labels.imported],
     ]) {
-      await optional.getByRole("button", { name: labels.import, exact: true }).click();
+      await optionalButton("import").click();
+      await optionalButton("cancel").waitFor();
       await finish(error);
       await optional.getByRole("status").getByText(message).waitFor();
     }
@@ -171,6 +175,8 @@ export async function checkModelSetup(page) {
     await page.addInitScript(() => (window.hasModel = true));
     await page.reload();
     await seesStatus(labels.present);
+    await optionalButton("verify").waitFor();
+    await optionalButton("replace").waitFor();
     await picture("present");
     await button("verify").click();
     await finish();
@@ -210,6 +216,7 @@ export async function checkModelSetup(page) {
     await page.addInitScript(() => (window.hasModel = new Error("unsafeLocation")));
     await page.reload();
     await seesStatus(labels.unsafeLocation);
+    await optionalButton("retry").waitFor();
     await page.evaluate(() => (window.hasModel = false));
     await button("retry").click();
     await seesStatus(labels.missing);
