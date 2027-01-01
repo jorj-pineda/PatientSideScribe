@@ -104,8 +104,9 @@ These checks do not prove that the app stays offline. They cannot see:
 - Copied source files or linked development packages outside `node_modules`.
 - Connections that the system webview or the Windows installer makes.
 
-The [roadmap](roadmap.md) requires a separate test that watches the installed app and its
-child processes for connections. That test has not been done yet.
+A separate CI check watches the installed app and its child processes for connections while
+it unlocks and deletes a synthetic recording. The [roadmap](roadmap.md) requires a longer test,
+from first launch through recording, transcription, and deletion. That test has not been done yet.
 
 ## Install a test build
 

@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# Copies the app out of a disk image, checks its signature, opens it, and
-# verifies that neither the app nor its WebKit helpers send external traffic.
-# Opening the app does not open the microphone.
+# Copies the app out of a disk image, checks its signature, and opens it. Unlocks
+# and deletes a synthetic recording in it, and verifies that neither the app nor
+# its WebKit helpers send external traffic. None of this opens the microphone.
+# Runs only on a GitHub-hosted runner, because the app uses the real home folder.
 set -euo pipefail
 
+recording="$(dirname "$0")/recording.mjs"
 work="$(mktemp -d)"
+added=
+driver_pid=
 pid=
 nettop_pid=
 cleanup() {
+  if [ -n "$driver_pid" ]; then kill "$driver_pid" 2>/dev/null || true; fi
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
   if [ -n "$nettop_pid" ]; then kill "$nettop_pid" 2>/dev/null || true; fi
   hdiutil detach "$work/image" -quiet 2>/dev/null || true
   rm -rf "$work"
+  if [ -n "$added" ]; then node "$recording" remove; fi
 }
 trap cleanup EXIT
 
@@ -33,13 +39,16 @@ codesign --verify --deep --strict "$app"
 codesign --display --entitlements - --xml "$app" 2>/dev/null |
   grep -q com.apple.security.device.audio-input
 
+node "$recording" add
+added=1
+
 # Snapshot any pre-existing WebKit XPC helpers before launching the app.
 pgrep -f 'com\.apple\.WebKit\.' 2>/dev/null | sort -u > "$work/webkit-before.pids" || true
 : > "$work/watched.pids"
 
 # Watch non-loopback network traffic per process for a fixed sample window so
 # nettop exits cleanly and flushes all buffered CSV samples.
-samples=25
+samples=60
 nettop -P -L "$samples" -n -x -t external -s 1 -J bytes_in,bytes_out > "$work/nettop.csv" 2>"$work/nettop.err" &
 nettop_pid=$!
 sleep 1
@@ -54,15 +63,23 @@ wait "$canary_pid"
 pid=$!
 echo "$pid" >> "$work/watched.pids"
 
-for _ in {1..10}; do
+# Notes the app's processes for a second. Fails if the app or nettop ended.
+watch_second() {
   sleep 1
   kill -0 "$pid"
   kill -0 "$nettop_pid"
   collect_descendants "$pid" >> "$work/watched.pids"
   pgrep -f 'com\.apple\.WebKit\.' 2>/dev/null |
     grep -vxFf "$work/webkit-before.pids" >> "$work/watched.pids" || true
-done
-echo "The app opened and stayed open."
+}
+
+node "$recording" delete "$pid" &
+driver_pid=$!
+while kill -0 "$driver_pid" 2>/dev/null; do watch_second; done
+wait "$driver_pid"
+driver_pid=
+for _ in {1..10}; do watch_second; done
+echo "The app stayed open."
 
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
@@ -120,4 +137,4 @@ elif [ "$status" -ne 1 ]; then
   exit "$status"
 fi
 
-echo "No external network traffic observed from the app or its WebKit helpers (watched $watched_count PIDs across $sample_count samples)."
+echo "No external network traffic observed from the app or its WebKit helpers while it unlocked and deleted a recording (watched $watched_count PIDs across $sample_count samples)."
