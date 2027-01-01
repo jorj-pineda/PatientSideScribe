@@ -8,6 +8,8 @@ mod library_key;
 mod microphone;
 mod models;
 mod overlap;
+#[cfg(test)]
+mod plaintext_audit;
 mod playback;
 mod private_files;
 mod recording;
