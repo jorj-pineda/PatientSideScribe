@@ -1,7 +1,9 @@
 # Uses the running Windows app through UI Automation, the interface that screen
 # readers use. Called by drive-app.mjs, which puts the steps in
-# APP_STEPS as a JSON list of ["press", name], ["fill", label, value], and
-# ["see", text]. A trailing * in a name matches any ending.
+# APP_STEPS as a JSON list of ["press", name], ["fill", label, value],
+# ["see", text], ["readCode"], and ["typeCode", label]. The last two read the
+# recovery code from the screen and type it. A trailing * in a name matches any
+# ending.
 param([Parameter(Mandatory)][int]$AppId)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -32,6 +34,22 @@ function Wait-Control($Type, [string]$Wanted) {
   throw "Did not find $($Type.ProgrammaticName) '$Wanted'."
 }
 
+function Set-Field([string]$Label, [string]$Value) {
+  $box = Wait-Control $types::Edit $Label
+  $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Value)
+}
+
+# The code is on screen in separate pieces.
+function Read-Code {
+  [void](Wait-Control $types::Button 'I wrote it down')
+  $condition = New-Object System.Windows.Automation.PropertyCondition($element::ControlTypeProperty, $types::Text)
+  $window = $element::FromHandle((Get-Process -Id $AppId).MainWindowHandle)
+  $pieces = foreach ($control in $window.FindAll($descendants, $condition)) { $control.Current.Name }
+  if (($pieces -join '') -cnotmatch '(?:[0-9A-Z]{4}-){6}[0-9A-Z]{4}') { throw 'Did not find the recovery code.' }
+  return $Matches[0]
+}
+
+$code = $null
 $steps = ConvertFrom-Json $env:APP_STEPS
 foreach ($step in $steps) {
   $action, $name, $value = $step
@@ -40,10 +58,9 @@ foreach ($step in $steps) {
       $button = Wait-Control $types::Button $name
       $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     }
-    'fill' {
-      $box = Wait-Control $types::Edit $name
-      $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
-    }
+    'fill' { Set-Field $name $value }
+    'readCode' { $code = Read-Code }
+    'typeCode' { Set-Field $name $code }
     'see' { [void](Wait-Control $types::Text $name) }
     default { throw "Unknown step: $action" }
   }
