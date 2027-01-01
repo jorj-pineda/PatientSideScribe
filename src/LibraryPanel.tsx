@@ -289,7 +289,17 @@ function VisitRow({
   const titleId = useId();
   const openId = useId();
   const deleteId = useId();
+  const openButton = useRef<HTMLButtonElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const restoreOpenFocus = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const asking = selection !== null && selection.status !== "open" && listed.key === "passphrase";
+
+  useEffect(() => {
+    if (asking || !restoreOpenFocus.current) return;
+    restoreOpenFocus.current = false;
+    openButton.current?.focus();
+  }, [asking]);
 
   if (selection?.status === "open") {
     return (
@@ -312,7 +322,6 @@ function VisitRow({
       : text.startedAbout(formatTime(listed.fileDateUnixMs, language, "short"));
   const length =
     listed.audioFiles === 0 ? text.noAudioFiles : text.upTo(clockMs(listed.maxDurationMs));
-  const asking = selection !== null && listed.key === "passphrase";
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -349,7 +358,13 @@ function VisitRow({
               <button type="submit" className="primary">
                 {text.unlock}
               </button>
-              <button type="button" onClick={onCancel}>
+              <button
+                type="button"
+                onClick={() => {
+                  restoreOpenFocus.current = true;
+                  onCancel();
+                }}
+              >
                 {text.cancel}
               </button>
             </div>
@@ -360,6 +375,7 @@ function VisitRow({
         <div className="actions">
           {(listed.key === "passphrase" || (listed.key === "library" && libraryUnlocked)) && (
             <button
+              ref={openButton}
               id={openId}
               type="button"
               disabled={busy}
@@ -370,6 +386,7 @@ function VisitRow({
             </button>
           )}
           <button
+            ref={deleteButton}
             id={deleteId}
             type="button"
             className="danger"
@@ -383,6 +400,7 @@ function VisitRow({
       )}
       <DeleteDialog
         ref={dialog}
+        returnFocusTo={deleteButton}
         language={language}
         title={text.deleteLockedTitle}
         warning={text.deleteLockedWarning(about, length)}
@@ -431,12 +449,14 @@ function ClosedTranscription({
 
 function DeleteDialog({
   ref,
+  returnFocusTo,
   language,
   title,
   warning,
   onDelete,
 }: {
   ref: RefObject<HTMLDialogElement | null>;
+  returnFocusTo: RefObject<HTMLButtonElement | null>;
   language: Language;
   title: string;
   warning: string;
@@ -445,8 +465,21 @@ function DeleteDialog({
   const text = messages[language].library;
   const titleId = useId();
   const textId = useId();
+  const confirmed = useRef(false);
   return (
-    <dialog ref={ref} className="card" aria-labelledby={titleId} aria-describedby={textId}>
+    <dialog
+      ref={ref}
+      className="card"
+      aria-labelledby={titleId}
+      aria-describedby={textId}
+      onClose={() => {
+        if (confirmed.current) {
+          confirmed.current = false;
+          return;
+        }
+        returnFocusTo.current?.focus();
+      }}
+    >
       <div>
         <h2 id={titleId}>{title}</h2>
         <p id={textId}>{warning}</p>
@@ -458,6 +491,7 @@ function DeleteDialog({
             type="button"
             className="danger"
             onClick={() => {
+              confirmed.current = true;
               ref.current?.close();
               onDelete();
             }}
@@ -491,6 +525,7 @@ function OpenVisit({
   const dialog = useRef<HTMLDialogElement>(null);
   const player = useRef<PlayerControls>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const { ending } = visit;
   const confirmedAt = formatTime(visit.confirmedAtUnixMs, language);
   const length = clockMs(visit.durationMs);
@@ -539,6 +574,7 @@ function OpenVisit({
           {text.close}
         </button>
         <button
+          ref={deleteButton}
           type="button"
           className="danger"
           onClick={() => dialog.current?.showModal()}
@@ -549,6 +585,7 @@ function OpenVisit({
 
       <DeleteDialog
         ref={dialog}
+        returnFocusTo={deleteButton}
         language={language}
         title={text.deleteTitle}
         warning={text.deleteWarning(confirmedAt, length)}
