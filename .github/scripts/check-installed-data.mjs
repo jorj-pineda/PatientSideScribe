@@ -10,43 +10,27 @@
 // listed and do not fail the check.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-
-if (process.env.GITHUB_ACTIONS !== "true" || process.env.RUNNER_ENVIRONMENT !== "github-hosted") {
-  throw new Error("Run this script only on a GitHub-hosted Actions runner.");
-}
+import {
+  addRecording,
+  drive,
+  home,
+  library,
+  passphrase,
+  temp,
+  unlock,
+  unlockAndDelete,
+  visitFolder,
+  visitId,
+  windows,
+} from "./drive-app.mjs";
 
 const executable = process.argv[2];
-const windows = process.platform === "win32";
-const repo = fileURLToPath(new URL("../..", import.meta.url));
 const identifier = "io.github.jorj-pineda.patientsidescribe";
-const visitId = "9a6cc69d83fb2c276aa5a073c2a8f860";
-const passphrase = "pretend hiccup diary";
-// What to do in the app, with the names from src/i18n.ts.
-const unlock = [
-  ["press", "Unlock…*"],
-  ["fill", "Passphrase for this recording", passphrase],
-  ["press", "Unlock"],
-  ["see", "You stopped this recording."],
-];
-const unlockAndDelete = [
-  ...unlock,
-  ["press", "Delete recording…"],
-  ["press", "Delete recording"],
-  ["see", "Recording deleted."],
-];
-
-// Windows can shorten these paths, and the scan compares them.
-const real = folder => fs.realpathSync.native(folder);
-const library = path.join(real(os.homedir()), "Patient Side Scribe");
-const visitFolder = path.join(library, "visits", visitId);
-const temp = real(os.tmpdir());
 const appData = windows
-  ? [process.env.LOCALAPPDATA, process.env.APPDATA].map(real)
-  : [path.join(real(os.homedir()), "Library")];
+  ? [process.env.LOCALAPPDATA, process.env.APPDATA].map(folder => fs.realpathSync.native(folder))
+  : [path.join(home, "Library")];
 const roots = [library, ...appData, windows ? temp : path.dirname(temp)];
 if (!windows) roots.push("/private/tmp");
 /** What the app prints goes here. */
@@ -153,39 +137,6 @@ function checkScan(since) {
   for (const folder of folders) fs.rmSync(folder, { recursive: true });
 }
 
-async function until(what, attempt) {
-  const deadline = Date.now() + 60_000;
-  for (;;) {
-    try {
-      return await attempt();
-    } catch (error) {
-      if (Date.now() > deadline) throw new Error(`Timed out: ${what}`, { cause: error });
-      await sleep(500);
-    }
-  }
-}
-
-function driveOnWindows(pid, steps) {
-  const driver = path.join(repo, ".github/scripts/drive-app.ps1");
-  const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", driver, String(pid)];
-  const env = { ...process.env, APP_STEPS: JSON.stringify(steps) };
-  execFileSync("powershell.exe", args, { stdio: "inherit", env });
-}
-
-async function driveOnMac(pid, steps) {
-  const driver = path.join(temp, "ax");
-  const source = path.join(repo, ".agents/skills/verify-patient-side-scribe/scripts/ax.swift");
-  if (!fs.existsSync(driver)) execFileSync("swiftc", [source, "-o", driver]);
-  const ax = (...args) => execFileSync(driver, [String(pid), ...args], { encoding: "utf8" });
-  for (const [action, name, value] of steps) {
-    await until(`${action} ${name}`, () => {
-      if (action === "press") ax("press", "Button", name);
-      else if (action === "fill") ax("fill", name, value);
-      else if (!ax("tree").includes(name)) throw new Error("not there yet");
-    });
-  }
-}
-
 function systemLog(since) {
   const options = { maxBuffer: 1024 ** 3 };
   if (windows) {
@@ -201,9 +152,7 @@ function systemLog(since) {
 }
 
 const since = Date.now() - 2000;
-if (fs.existsSync(library)) throw new Error("This runner already has a library.");
-const fixture = path.join(repo, "fixtures/synthetic-recording", visitId);
-fs.cpSync(fixture, visitFolder, { recursive: true });
+const visitFiles = addRecording();
 checkScan(since);
 
 /** Without /F, this closes the window as a patient would. */
@@ -224,7 +173,7 @@ async function use(steps, end) {
   const closed = new Promise((resolve, reject) => app.once("error", reject).once("exit", resolve));
   try {
     await Promise.race([
-      windows ? driveOnWindows(app.pid, steps) : driveOnMac(app.pid, steps),
+      drive(app.pid, steps),
       closed.then(code => {
         throw new Error(`The app exited with ${code}.`);
       }),
@@ -264,7 +213,6 @@ async function audit(what, launched, visitFiles) {
   return fromWebview;
 }
 
-const visitFiles = fs.readdirSync(fixture).map(name => path.join(visitFolder, name));
 const fromWebview = await audit("Unlocked and closed", await use(unlock, close), visitFiles);
 if (fromWebview === 0) throw new Error(`The webview wrote nothing in ${webviewData}.`);
 

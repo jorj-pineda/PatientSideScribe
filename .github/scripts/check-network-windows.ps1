@@ -1,7 +1,7 @@
-# Installs the app with networking enabled, opens it, and checks Windows
-# Filtering Platform connection audit logs (Event IDs 5156 and 5157) for any
-# non-loopback outbound connections from the app or its WebView2 helpers.
-# Opening the app does not open the microphone.
+# Installs the app with networking enabled, unlocks and deletes a synthetic
+# recording in it, and checks Windows Filtering Platform connection audit logs
+# (Event IDs 5156 and 5157) for any non-loopback outbound connections from the
+# app or its WebView2 helpers. None of this opens the microphone.
 param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -95,7 +95,9 @@ function Get-ProcessTreeIds([int]$RootPid) {
 $previousAudit = Get-WfpAuditSetting
 $folder = Join-Path $env:LOCALAPPDATA 'Patient Side Scribe'
 $exe = Join-Path $folder 'patient-side-scribe.exe'
+$recording = Join-Path $PSScriptRoot 'recording.mjs'
 $app = $null
+$added = $false
 $installed = $false
 $primaryFailure = $false
 
@@ -118,6 +120,10 @@ try {
   if ($setup.ExitCode -ne 0) { throw "The installer exited with $($setup.ExitCode)." }
   $installed = $true
 
+  & node $recording add
+  if ($LASTEXITCODE -ne 0) { throw "Could not add the recording (exit $LASTEXITCODE)." }
+  $added = $true
+
   $watchStart = Get-Date
   $watchedPids = [System.Collections.Generic.HashSet[int]]::new()
   $app = Start-Process $exe -PassThru
@@ -132,12 +138,20 @@ try {
     if ((Get-Date) -gt $deadline) { throw 'The app did not show its window.' }
   } until ($app.MainWindowTitle -eq 'Patient Side Scribe')
 
-  for ($i = 0; $i -lt 15; $i++) {
+  $driver = Start-Process node -ArgumentList "`"$recording`"", 'delete', $app.Id -NoNewWindow -PassThru
+  # Without this, PowerShell can lose the exit code.
+  [void]$driver.Handle
+
+  # Watches until the recording is deleted, then for 15 more seconds.
+  $idle = 0
+  while ($idle -lt 15) {
+    if ($driver.HasExited) { $idle++ }
     Start-Sleep -Seconds 1
     foreach ($p in Get-ProcessTreeIds $app.Id) { [void]$watchedPids.Add($p) }
     $app.Refresh()
     if ($app.HasExited) { throw "The app exited with $($app.ExitCode)." }
   }
+  if ($driver.ExitCode -ne 0) { throw "Unlocking and deleting the recording failed (exit $($driver.ExitCode))." }
 
   if (-not (Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe' AND ParentProcessId = $($app.Id)")) {
     throw 'The app did not start WebView2.'
@@ -162,7 +176,7 @@ try {
     throw "Observed $($outbound.Count) non-loopback outbound connection(s) from the app or WebView2."
   }
 
-  Write-Output "No non-loopback outbound connections observed from patient-side-scribe or WebView2 (watched $($watchedPids.Count) PIDs)."
+  Write-Output "No non-loopback outbound connections observed from patient-side-scribe or WebView2 while it unlocked and deleted a recording (watched $($watchedPids.Count) PIDs)."
 } catch {
   $primaryFailure = $true
   throw
@@ -188,6 +202,10 @@ try {
         $cleanupErrors += "Could not uninstall app: $_"
       }
     }
+  }
+  if ($added) {
+    & node $recording remove
+    if ($LASTEXITCODE -ne 0) { $cleanupErrors += "Could not remove the recording (exit $LASTEXITCODE)." }
   }
   try {
     Set-WfpAuditSetting $previousAudit

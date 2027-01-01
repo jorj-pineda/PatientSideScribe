@@ -112,7 +112,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: npm ci
       - run: npm run tauri build -- --bundles ${{ matrix.bundle }}
-      - name: Install and open the macOS app
+      - name: Install the macOS app and watch its connections while deleting a recording
         if: runner.os == 'macOS'
         timeout-minutes: 10
         run: bash .github/scripts/check-installer.sh src-tauri/target/release/bundle/dmg/*.dmg
@@ -120,7 +120,7 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 10
         run: ./.github/scripts/check-offline-setup.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
-      - name: Watch the installed Windows app and WebView2 for outbound connections
+      - name: Watch the connections of the installed Windows app while deleting a recording
         if: runner.os == 'Windows'
         timeout-minutes: 10
         run: ./.github/scripts/check-network-windows.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)

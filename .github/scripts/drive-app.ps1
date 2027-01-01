@@ -1,5 +1,5 @@
 # Uses the running Windows app through UI Automation, the interface that screen
-# readers use. Called by check-installed-data.mjs, which puts the steps in
+# readers use. Called by drive-app.mjs, which puts the steps in
 # APP_STEPS as a JSON list of ["press", name], ["fill", label, value], and
 # ["see", text]. A trailing * in a name matches any ending.
 param([Parameter(Mandatory)][int]$AppId)
