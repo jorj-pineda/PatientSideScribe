@@ -14,6 +14,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   addRecording,
+  closeAndReopen,
   drive,
   home,
   library,
@@ -213,7 +214,11 @@ async function audit(what, launched, visitFiles) {
   return fromWebview;
 }
 
-const fromWebview = await audit("Unlocked and closed", await use(unlock, close), visitFiles);
+const fromWebview = await audit(
+  "Closed recording, rejected wrong passphrase, reopened and quit",
+  await use(closeAndReopen, close),
+  visitFiles,
+);
 if (fromWebview === 0) throw new Error(`The webview wrote nothing in ${webviewData}.`);
 
 await audit("Killed while unlocked", await use(unlock, forceQuit), visitFiles);

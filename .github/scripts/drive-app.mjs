@@ -17,11 +17,21 @@ export const visitId = "9a6cc69d83fb2c276aa5a073c2a8f860";
 export const passphrase = "pretend hiccup diary";
 
 // What to do in the app, with the names from src/i18n.ts.
-export const unlock = [
-  ["press", "Unlock…*"],
+const submitPassphrase = [
   ["fill", "Passphrase for this recording", passphrase],
   ["press", "Unlock"],
   ["see", "You stopped this recording."],
+];
+export const unlock = [["press", "Unlock…*"], ...submitPassphrase];
+export const closeAndReopen = [
+  ...unlock,
+  ["press", "Close recording"],
+  ["see", "Recording closed."],
+  ["press", "Unlock…*"],
+  ["fill", "Passphrase for this recording", passphrase + " typo"],
+  ["press", "Unlock"],
+  ["see", "The recording did not unlock. Check the passphrase and try again. If you are sure it is right, the key file may be damaged."],
+  ...submitPassphrase,
 ];
 export const unlockAndDelete = [
   ...unlock,
