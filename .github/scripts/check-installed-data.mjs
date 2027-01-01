@@ -90,13 +90,16 @@ function scan(since) {
 
 /** Proves that the scan finds each kind of data in a folder that it covers. */
 function checkScan(since) {
-  const planted = path.join(temp, "planted-visit-data");
-  for (const [name, needle] of needles) {
-    fs.writeFileSync(planted, Buffer.concat([Buffer.from("log: "), needle]));
-    const expected = `${planted}: ${name}`;
-    if (!scan(since).found.includes(expected)) throw new Error(`The scan missed: ${name}`);
-  }
-  fs.rmSync(planted);
+  const folder = fs.mkdtempSync(path.join(temp, "planted-"));
+  needles.forEach(([, needle], index) => {
+    fs.writeFileSync(path.join(folder, `${index}.log`), Buffer.concat([Buffer.from("log: "), needle]));
+  });
+  const { found } = scan(since);
+  needles.forEach(([name], index) => {
+    const expected = path.join(path.basename(folder), `${index}.log: ${name}`);
+    if (!found.some(line => line.endsWith(expected))) throw new Error(`The scan missed: ${name}`);
+  });
+  fs.rmSync(folder, { recursive: true });
 }
 
 async function until(what, attempt) {
