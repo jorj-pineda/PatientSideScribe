@@ -105,7 +105,8 @@ These checks do not prove that the app stays offline. They cannot see:
 - Connections that the system webview or the Windows installer makes.
 
 A separate CI check watches the installed app and its child processes for connections while
-it unlocks and deletes a synthetic recording. The [roadmap](roadmap.md) requires a longer test,
+it unlocks and deletes a synthetic recording. On Windows, another check repeats those steps
+with the web blocked. The [roadmap](roadmap.md) requires a longer test,
 from first launch through recording, transcription, and deletion. That test has not been done yet.
 
 ## Install a test build

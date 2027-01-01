@@ -1,4 +1,4 @@
-// Lets the network checks use a synthetic recording in the installed app:
+// Lets the network and offline checks use a synthetic recording in the installed app:
 //   node recording.mjs add            before the app starts
 //   node recording.mjs delete <pid>   unlocks and deletes it in the running app
 //   node recording.mjs remove         removes the library that "add" made
