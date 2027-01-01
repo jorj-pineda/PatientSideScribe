@@ -1056,7 +1056,8 @@ pub(crate) mod tests {
     #[test]
     fn writes_only_ciphertext_and_only_for_the_owner() {
         let rig = Rig::recording();
-        rig.hear(0, &speech(6 * RATE as usize));
+        let audio = speech(6 * RATE as usize);
+        rig.hear(0, &audio);
         rig.recorder.stop();
         rig.wait_until_ended();
 
@@ -1066,18 +1067,11 @@ pub(crate) mod tests {
             let bytes = fs::read(&path).unwrap();
             assert!(bytes.starts_with(b"age-encryption.org/v1\n"), "{path:?}");
             let id = folder.file_name().unwrap().to_str().unwrap();
-            for secret in [
-                PASSPHRASE,
-                CODE,
-                "AGE-SECRET-KEY",
-                "RIFF",
-                "WAVE",
-                "recording-2",
-                id,
-            ] {
+            for secret in [PASSPHRASE, CODE, "AGE-SECRET-KEY", "recording-2", id] {
                 let leaked = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
                 assert!(!leaked, "{secret} is readable in {path:?}");
             }
+            assert!(!has_audio(&bytes, &audio), "audio in {path:?}");
             #[cfg(unix)]
             assert_eq!(mode(&path), 0o600);
         }
