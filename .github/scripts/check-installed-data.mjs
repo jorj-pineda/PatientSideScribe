@@ -24,12 +24,13 @@ const repo = fileURLToPath(new URL("../..", import.meta.url));
 const identifier = "io.github.jorj-pineda.patientsidescribe";
 const visitId = "9a6cc69d83fb2c276aa5a073c2a8f860";
 const passphrase = "pretend hiccup diary";
-const labels = {
-  choose: "Unlock…",
-  passphrase: "Passphrase for this recording",
-  unlock: "Unlock",
-  unlocked: "You stopped this recording.",
-};
+// What to do in the app, with the names from src/i18n.ts.
+const unlock = [
+  ["press", "Unlock…*"],
+  ["fill", "Passphrase for this recording", passphrase],
+  ["press", "Unlock"],
+  ["see", "You stopped this recording."],
+];
 
 // Windows can shorten these paths, and the scan compares them.
 const real = folder => fs.realpathSync.native(folder);
@@ -157,25 +158,25 @@ async function until(what, attempt) {
   }
 }
 
-function unlockOnWindows(pid) {
-  const driver = path.join(repo, ".github/scripts/unlock-recording.ps1");
-  const { choose, unlock, unlocked } = labels;
-  const args = [String(pid), choose, labels.passphrase, passphrase, unlock, unlocked];
-  const shell = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", driver];
-  execFileSync("powershell.exe", [...shell, ...args], { stdio: "inherit" });
+function driveOnWindows(pid, steps) {
+  const driver = path.join(repo, ".github/scripts/drive-app.ps1");
+  const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", driver, String(pid)];
+  const env = { ...process.env, APP_STEPS: JSON.stringify(steps) };
+  execFileSync("powershell.exe", args, { stdio: "inherit", env });
 }
 
-async function unlockOnMac(pid) {
+async function driveOnMac(pid, steps) {
   const driver = path.join(temp, "ax");
   const source = path.join(repo, ".agents/skills/verify-patient-side-scribe/scripts/ax.swift");
-  execFileSync("swiftc", [source, "-o", driver]);
+  if (!fs.existsSync(driver)) execFileSync("swiftc", [source, "-o", driver]);
   const ax = (...args) => execFileSync(driver, [String(pid), ...args], { encoding: "utf8" });
-  await until("choose the recording", () => ax("press", "Button", `${labels.choose}*`));
-  await until("type the passphrase", () => ax("fill", labels.passphrase, passphrase));
-  await until("unlock", () => ax("press", "Button", labels.unlock));
-  await until("see the unlocked recording", () => {
-    if (!ax("tree").includes(labels.unlocked)) throw new Error("still locked");
-  });
+  for (const [action, name, value] of steps) {
+    await until(`${action} ${name}`, () => {
+      if (action === "press") ax("press", "Button", name);
+      else if (action === "fill") ax("fill", name, value);
+      else if (!ax("tree").includes(name)) throw new Error("not there yet");
+    });
+  }
 }
 
 function systemLog(since) {
@@ -204,7 +205,7 @@ const app = spawn(executable, { stdio: ["ignore", output, output] });
 const closed = new Promise((resolve, reject) => app.once("error", reject).once("exit", resolve));
 try {
   await Promise.race([
-    windows ? unlockOnWindows(app.pid) : unlockOnMac(app.pid),
+    windows ? driveOnWindows(app.pid, unlock) : driveOnMac(app.pid, unlock),
     closed.then(code => {
       throw new Error(`The app exited with ${code}.`);
     }),
