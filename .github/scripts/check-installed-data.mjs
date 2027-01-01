@@ -1,6 +1,7 @@
-// Unlocks a synthetic recording in the installed app, closes the app, and looks
-// for readable visit data in the library, the webview's data, the other folders
-// that apps write to, and the system log.
+// Opens the installed app three times and unlocks a synthetic recording each
+// time. It closes the app, then kills it, then deletes the recording. After each
+// run it looks for readable visit data in the library, the webview's data, the
+// other folders that apps write to, and the system log.
 //
 // It never records or plays. Files that come and go while the app runs, memory,
 // swap, and compressed copies are out of its reach. On Windows it reads only the
@@ -30,6 +31,12 @@ const unlock = [
   ["fill", "Passphrase for this recording", passphrase],
   ["press", "Unlock"],
   ["see", "You stopped this recording."],
+];
+const unlockAndDelete = [
+  ...unlock,
+  ["press", "Delete recording…"],
+  ["press", "Delete recording"],
+  ["see", "Recording deleted."],
 ];
 
 // Windows can shorten these paths, and the scan compares them.
@@ -199,48 +206,71 @@ const fixture = path.join(repo, "fixtures/synthetic-recording", visitId);
 fs.cpSync(fixture, visitFolder, { recursive: true });
 checkScan(since);
 
-const output = fs.openSync(printed, "w");
-const launched = Date.now();
-const app = spawn(executable, { stdio: ["ignore", output, output] });
-const closed = new Promise((resolve, reject) => app.once("error", reject).once("exit", resolve));
-try {
-  await Promise.race([
-    windows ? driveOnWindows(app.pid, unlock) : driveOnMac(app.pid, unlock),
-    closed.then(code => {
-      throw new Error(`The app exited with ${code}.`);
-    }),
-  ]);
-  console.log("The installed app unlocked the synthetic recording.");
-  // Lets the webview save what it wants to keep.
-  await sleep(5000);
-  if (app.exitCode !== null || app.signalCode !== null) throw new Error("The app ended by itself.");
-  // Without /F, this closes the window as a patient would.
+/** Without /F, this closes the window as a patient would. */
+function close(app) {
   if (windows) execFileSync("taskkill", ["/PID", String(app.pid)]);
   else if (!app.kill()) throw new Error("The app was already gone.");
-  await Promise.race([
-    closed,
-    sleep(30_000, undefined, { ref: false }).then(() => {
-      throw new Error("The app did not close.");
-    }),
-  ]);
-} finally {
-  app.kill("SIGKILL");
 }
-// Helper processes write their last files after the app is gone.
-await sleep(5000);
 
-const { read, found, fromWebview, unreadable } = await scan(launched);
-for (const name of readableIn(systemLog(launched))) found.push(`system log: ${name}`);
-const required = [printed, ...fs.readdirSync(fixture).map(name => path.join(visitFolder, name))];
-const missing = required.filter(file => !read.includes(file));
+function forceQuit(app) {
+  if (!app.kill("SIGKILL")) throw new Error("The app was already gone.");
+}
 
-console.log(`Scanned the system log and ${read.length} files. The webview wrote ${fromWebview} of them in this run.`);
-if (found.length > 0) throw new Error(`Readable visit data:\n${found.join("\n")}`);
-if (missing.length > 0) throw new Error(`Not scanned:\n${missing.join("\n")}`);
+/** Runs the app once. Returns when it started. */
+async function use(steps, end) {
+  const output = fs.openSync(printed, "w");
+  const launched = Date.now();
+  const app = spawn(executable, { stdio: ["ignore", output, output] });
+  const closed = new Promise((resolve, reject) => app.once("error", reject).once("exit", resolve));
+  try {
+    await Promise.race([
+      windows ? driveOnWindows(app.pid, steps) : driveOnMac(app.pid, steps),
+      closed.then(code => {
+        throw new Error(`The app exited with ${code}.`);
+      }),
+    ]);
+    // Lets the webview save what it wants to keep.
+    await sleep(5000);
+    if (app.exitCode !== null || app.signalCode !== null) throw new Error("The app ended by itself.");
+    end(app);
+    await Promise.race([
+      closed,
+      sleep(30_000, undefined, { ref: false }).then(() => {
+        throw new Error("The app did not close.");
+      }),
+    ]);
+  } finally {
+    app.kill("SIGKILL");
+    fs.closeSync(output);
+  }
+  // Helper processes write their last files after the app is gone.
+  await sleep(5000);
+  return launched;
+}
+
+/** Fails on readable data, or if one of these files was not scanned. */
+async function audit(what, launched, visitFiles) {
+  const { read, found, fromWebview, unreadable } = await scan(launched);
+  for (const name of readableIn(systemLog(launched))) found.push(`system log: ${name}`);
+  const missing = [printed, ...visitFiles].filter(file => !read.includes(file));
+  console.log(`${what}: scanned the system log and ${read.length} files, ${fromWebview} written by the webview in this run.`);
+  if (found.length > 0) throw new Error(`Readable visit data:\n${found.join("\n")}`);
+  if (missing.length > 0) throw new Error(`Not scanned:\n${missing.join("\n")}`);
+  if (unreadable.length > 0) {
+    console.log(`Incomplete: ${unreadable.length} paths outside the app's known folders stayed unreadable:`);
+    console.log(unreadable.join("\n"));
+  }
+  console.log("No readable visit data in the files that were scanned.");
+  return fromWebview;
+}
+
+const visitFiles = fs.readdirSync(fixture).map(name => path.join(visitFolder, name));
+const fromWebview = await audit("Unlocked and closed", await use(unlock, close), visitFiles);
 if (fromWebview === 0) throw new Error(`The webview wrote nothing in ${webviewData}.`);
-if (unreadable.length > 0) {
-  console.log(`Incomplete: ${unreadable.length} paths outside the app's known folders stayed unreadable:`);
-  console.log(unreadable.join("\n"));
-}
-console.log("No readable visit data in the files that were scanned.");
+
+await audit("Killed while unlocked", await use(unlock, forceQuit), visitFiles);
+
+const launched = await use(unlockAndDelete, close);
+if (fs.existsSync(visitFolder)) throw new Error("The app did not delete the recording's folder.");
+await audit("Deleted", launched, []);
 process.exit();
