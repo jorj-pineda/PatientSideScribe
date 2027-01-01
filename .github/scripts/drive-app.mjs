@@ -40,8 +40,9 @@ export const visitFolder = path.join(library, "visits", visitId);
 /** Returns the recording's files. */
 export function addRecording() {
   if (fs.existsSync(library)) throw new Error("This runner already has a library.");
-  fs.cpSync(path.join(repo, "fixtures/synthetic-recording", visitId), visitFolder, { recursive: true });
-  return fs.readdirSync(visitFolder).map(name => path.join(visitFolder, name));
+  const fixture = path.join(repo, "fixtures/synthetic-recording", visitId);
+  fs.cpSync(fixture, visitFolder, { recursive: true });
+  return fs.readdirSync(fixture).map(name => path.join(visitFolder, name));
 }
 
 export async function drive(pid, steps) {

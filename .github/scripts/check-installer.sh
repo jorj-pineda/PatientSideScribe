@@ -67,7 +67,10 @@ echo "$pid" >> "$work/watched.pids"
 watch_second() {
   sleep 1
   kill -0 "$pid"
-  kill -0 "$nettop_pid"
+  if ! kill -0 "$nettop_pid"; then
+    echo "nettop ended before the steps did. It takes only $samples samples." >&2
+    return 1
+  fi
   collect_descendants "$pid" >> "$work/watched.pids"
   pgrep -f 'com\.apple\.WebKit\.' 2>/dev/null |
     grep -vxFf "$work/webkit-before.pids" >> "$work/watched.pids" || true
