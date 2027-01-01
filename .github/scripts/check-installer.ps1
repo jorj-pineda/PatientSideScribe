@@ -1,5 +1,6 @@
-# Installs the app for the current user, waits for its window, and uninstalls it.
-# Opening the app does not open the microphone.
+# Installs the app for the current user, unlocks and deletes a synthetic recording
+# in it, and uninstalls it. None of this opens the microphone. Runs only on a
+# GitHub-hosted runner, because the app uses the real home folder.
 param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference = 'Stop'
 
@@ -23,6 +24,10 @@ foreach ($line in $imports) {
   }
 }
 
+$recording = Join-Path $PSScriptRoot 'recording.mjs'
+& node $recording add
+if ($LASTEXITCODE -ne 0) { throw "Could not add the recording (exit $LASTEXITCODE)." }
+
 $app = Start-Process $exe -PassThru
 $deadline = (Get-Date).AddSeconds(30)
 do {
@@ -31,6 +36,8 @@ do {
   if ($app.HasExited) { throw "The app exited with $($app.ExitCode)." }
   if ((Get-Date) -gt $deadline) { throw 'The app did not show its window.' }
 } until ($app.MainWindowTitle -eq 'Patient Side Scribe')
+& node $recording delete $app.Id
+if ($LASTEXITCODE -ne 0) { throw "Unlocking and deleting the recording failed (exit $LASTEXITCODE)." }
 Start-Sleep -Seconds 5
 $app.Refresh()
 if ($app.HasExited) { throw "The app exited with $($app.ExitCode)." }
@@ -40,6 +47,10 @@ if (-not (Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe' AND
 Write-Output 'The app opened its window and stayed open.'
 Stop-Process $app
 $app.WaitForExit()
+
+# The next checks add their own recording.
+& node $recording remove
+if ($LASTEXITCODE -ne 0) { throw "Could not remove the recording (exit $LASTEXITCODE)." }
 
 $removal = Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
 if ($removal.ExitCode -ne 0) { throw "The uninstaller exited with $($removal.ExitCode)." }

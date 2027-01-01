@@ -116,7 +116,7 @@ jobs:
         if: runner.os == 'macOS'
         timeout-minutes: 10
         run: bash .github/scripts/check-installer.sh src-tauri/target/release/bundle/dmg/*.dmg
-      - name: Install, open, and uninstall the Windows app without WebView2 or the web
+      - name: Set up the Windows app and delete a recording without WebView2 or the web
         if: runner.os == 'Windows'
         timeout-minutes: 10
         run: ./.github/scripts/check-offline-setup.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)

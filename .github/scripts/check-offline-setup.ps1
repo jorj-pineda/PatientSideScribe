@@ -1,4 +1,5 @@
-# Checks setup on a computer that has neither WebView2 nor web access.
+# Checks setup, and unlocking and deleting a recording, on a computer that has
+# neither WebView2 nor web access.
 # Removes WebView2 and blocks the web, so it runs only on a GitHub-hosted CI runner.
 param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference = 'Stop'
