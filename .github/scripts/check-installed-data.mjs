@@ -5,7 +5,8 @@
 // It never records or plays. Files that come and go while the app runs, memory,
 // swap, and compressed copies are out of its reach. On Windows it reads only the
 // Application event log. macOS closes the app with SIGTERM, Windows by closing
-// its window.
+// its window. Paths outside the app's known folders that stay unreadable are
+// listed and do not fail the check.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -40,6 +41,8 @@ const appData = windows
   : [path.join(real(os.homedir()), "Library")];
 const roots = [library, ...appData, windows ? temp : path.dirname(temp)];
 if (!windows) roots.push("/private/tmp");
+/** What the app prints goes here. */
+const printed = path.join(temp, "patient-side-scribe-output");
 const webviewData = windows
   ? path.join(appData[0], identifier, "EBWebView")
   : path.join(appData[0], "WebKit", identifier);
@@ -80,7 +83,7 @@ function scanOnce(since) {
   const visit = file => {
     if (seen.has(file)) return;
     seen.add(file);
-    const own = isInside(library, file) || file.includes(identifier);
+    const own = isInside(library, file) || file === printed || file.includes(identifier);
     // The library names the visit's folder after the visit.
     const name = isInside(visitFolder, file) ? file.slice(visitFolder.length) : file;
     const report = names => {
@@ -107,13 +110,16 @@ function scanOnce(since) {
   return result;
 }
 
-/** Tries again while another process holds a file. */
+/** Tries again while another process holds a file, but never drops a finding. */
 async function scan(since) {
   let result = scanOnce(since);
-  for (let retry = 0; retry < 3 && result.unreadable.length + result.ownUnreadable.length > 0; retry += 1) {
+  for (let retry = 0; retry < 3; retry += 1) {
+    if (result.found.length > 0) return result;
+    if (result.unreadable.length + result.ownUnreadable.length === 0) break;
     await sleep(5000);
     result = scanOnce(since);
   }
+  if (result.found.length > 0) return result;
   if (result.ownUnreadable.length > 0) throw new Error(`Could not read:\n${result.ownUnreadable.join("\n")}`);
   return result;
 }
@@ -192,7 +198,6 @@ const fixture = path.join(repo, "fixtures/synthetic-recording", visitId);
 fs.cpSync(fixture, visitFolder, { recursive: true });
 checkScan(since);
 
-const printed = path.join(temp, "patient-side-scribe-output");
 const output = fs.openSync(printed, "w");
 const launched = Date.now();
 const app = spawn(executable, { stdio: ["ignore", output, output] });
@@ -233,7 +238,7 @@ if (found.length > 0) throw new Error(`Readable visit data:\n${found.join("\n")}
 if (missing.length > 0) throw new Error(`Not scanned:\n${missing.join("\n")}`);
 if (fromWebview === 0) throw new Error(`The webview wrote nothing in ${webviewData}.`);
 if (unreadable.length > 0) {
-  console.log(`Incomplete: ${unreadable.length} paths outside the app's folders stayed unreadable:`);
+  console.log(`Incomplete: ${unreadable.length} paths outside the app's known folders stayed unreadable:`);
   console.log(unreadable.join("\n"));
 }
 console.log("No readable visit data in the files that were scanned.");
