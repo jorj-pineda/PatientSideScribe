@@ -39,13 +39,13 @@ pgrep -f 'com\.apple\.WebKit\.' 2>/dev/null | sort -u > "$work/webkit-before.pid
 
 # Watch non-loopback network traffic per process for a fixed sample window so
 # nettop exits cleanly and flushes all buffered CSV samples.
-samples=18
+samples=25
 nettop -P -L "$samples" -n -x -t external -s 1 -J bytes_in,bytes_out > "$work/nettop.csv" 2>"$work/nettop.err" &
 nettop_pid=$!
 sleep 1
 
 # Positive control: prove nettop and our PID matcher detect known external traffic.
-/usr/bin/python3 -c "import socket, time; s = socket.create_connection(('github.com', 443), timeout=10); s.sendall(b'GET / HTTP/1.0\r\n\r\n'); s.recv(1); time.sleep(2); s.close()" &
+/usr/bin/python3 -c "import socket, ssl, time; ctx = ssl.create_default_context(); raw = socket.create_connection(('github.com', 443), timeout=10); s = ctx.wrap_socket(raw, server_hostname='github.com'); s.sendall(b'HEAD / HTTP/1.1\r\nHost: github.com\r\nConnection: close\r\n\r\n'); s.recv(1); time.sleep(2); s.close()" &
 canary_pid=$!
 echo "$canary_pid" > "$work/canary.pid"
 wait "$canary_pid"
@@ -108,9 +108,16 @@ fi
 sort -u "$work/watched.pids" -o "$work/watched.pids"
 watched_count="$(wc -l < "$work/watched.pids" | tr -d ' ')"
 
-if find_external_traffic "$work/watched.pids"; then
+set +e
+find_external_traffic "$work/watched.pids"
+status=$?
+set -e
+if [ "$status" -eq 0 ]; then
   echo "Observed external network traffic from the app or its WebKit helpers." >&2
   exit 1
+elif [ "$status" -ne 1 ]; then
+  echo "External network traffic check failed with exit code $status." >&2
+  exit "$status"
 fi
 
 echo "No external network traffic observed from the app or its WebKit helpers (watched $watched_count PIDs across $sample_count samples)."
