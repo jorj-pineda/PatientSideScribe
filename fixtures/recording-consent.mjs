@@ -4,6 +4,10 @@ const cases = [
   {
     language: "English",
     open: "Record a visit…",
+    retry: "Record another visit…",
+    nothingRecorded: "Nothing was recorded",
+    denied: "The app does not have permission to use the microphone.",
+    askAgain: "To record again, ask everyone again first.",
     title: "Before you record",
     microphone: "The recording will use this microphone: ",
     microphoneMissing: "The app could not find a microphone.",
@@ -21,6 +25,10 @@ const cases = [
   {
     language: "Español",
     open: "Grabar una consulta…",
+    retry: "Grabar otra consulta…",
+    nothingRecorded: "No se grabó nada",
+    denied: "La aplicación no tiene permiso para usar el micrófono.",
+    askAgain: "Para grabar otra vez, primero vuelva a preguntarles a todos.",
     title: "Antes de grabar",
     microphone: "La grabación usará este micrófono: ",
     microphoneMissing: "La aplicación no encontró ningún micrófono.",
@@ -44,10 +52,12 @@ export async function checkRecordingConsent(page) {
     let phase = "idle";
     window.calls = [];
     window.maySleep = false;
+    window.denyPermission = () => (phase = "interrupted");
     window.beginCapture = () => (phase = "recording");
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
         if (command === "recording_status") {
+          if (phase === "interrupted") return { phase, reason: "permissionDenied", saved: null };
           return { phase, elapsedMs: 0, level: 0, quiet: false, possibleGaps: 0, maySleep: window.maySleep };
         }
         if (command === "library_status") {
@@ -69,7 +79,6 @@ export async function checkRecordingConsent(page) {
   for (const labels of cases) {
     await page.goto("/");
     await page.getByRole("radio", { name: labels.language }).check();
-    const open = page.getByRole("button", { name: labels.open });
     const dialog = page.getByRole("dialog", { name: labels.title });
     const consent = dialog.getByRole("checkbox", { name: labels.acknowledge });
     const start = dialog.getByRole("button", { name: labels.start });
@@ -79,8 +88,8 @@ export async function checkRecordingConsent(page) {
     await page.getByRole("heading", { level: 1, name: "Patient Side Scribe" }).waitFor();
     assert.deepEqual(await page.locator("main h2:visible").allInnerTexts(), labels.panels);
 
-    async function openAndConfirm() {
-      await open.click();
+    async function openAndConfirm(name = labels.open) {
+      await page.getByRole("button", { name }).click();
       await dialog.getByText(labels.ask).waitFor();
       expected.push("begin_recording_consent");
       assert.equal(await consent.isChecked(), false);
@@ -114,14 +123,26 @@ export async function checkRecordingConsent(page) {
     await dialog.getByRole("button", { name: labels.decline }).click();
     await expectRefusal("2");
 
+    async function submitConsent(attemptId) {
+      await start.click();
+      await page.getByRole("heading", { name: labels.starting }).waitFor();
+      expected.push(["start_recording", {
+        confirmation: { attemptId, promptVersion: "recording-2", acknowledged: true },
+      }]);
+      assert.deepEqual(await page.evaluate(() => window.calls), expected);
+    }
+
+    await page.evaluate(() => (window.microphone = "Synthetic Microphone"));
     await openAndConfirm();
-    await start.click();
-    await page.getByRole("heading", { name: labels.starting }).waitFor();
-    expected.push(["start_recording", {
-      confirmation: { attemptId: "3", promptVersion: "recording-2", acknowledged: true },
-    }]);
+    await submitConsent("3");
+    await page.evaluate(() => window.denyPermission());
+    await page.getByRole("heading", { name: labels.nothingRecorded }).waitFor();
+    await page.getByText(labels.denied).waitFor();
+    await page.getByText(labels.askAgain).waitFor();
     assert.deepEqual(await page.evaluate(() => window.calls), expected);
 
+    await openAndConfirm(labels.retry);
+    await submitConsent("4");
     await page.evaluate(() => window.beginCapture());
     await page.getByRole("heading", { name: labels.recording, exact: true }).waitFor();
     await page.getByText(labels.lid).waitFor();
