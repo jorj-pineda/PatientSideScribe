@@ -1870,9 +1870,6 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn assert_no_plaintext(folder: &Path, audio: &[i16]) {
-        const STRETCH: usize = 16;
-        let pcm: Vec<u8> = audio.iter().flat_map(|s| s.to_le_bytes()).collect();
-        let stretches: HashSet<_> = pcm.as_chunks::<STRETCH>().0.iter().copied().collect();
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
@@ -1883,15 +1880,16 @@ pub(crate) mod tests {
             let is_public = path.extension() == Some("txt".as_ref()) || bytes.is_empty();
             let is_locked = bytes.starts_with(b"age-encryption.org/v1\n");
             assert!(is_locked || is_public, "{path:?}");
-            assert!(
-                !bytes
-                    .windows(12)
-                    .any(|w| w.starts_with(b"RIFF") && w.ends_with(b"WAVE")),
-                "WAV in {path:?}"
-            );
-            let leaked = bytes.windows(STRETCH).any(|w| stretches.contains(w));
-            assert!(!leaked, "audio samples in {path:?}");
+            assert!(!has_audio(&bytes, audio), "audio in {path:?}");
         }
+    }
+
+    pub(crate) fn has_audio(bytes: &[u8], audio: &[i16]) -> bool {
+        const STRETCH: usize = 16;
+        let pcm: Vec<u8> = audio.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let stretches: HashSet<_> = pcm.as_chunks::<STRETCH>().0.iter().copied().collect();
+        let is_wav = |w: &[u8]| w.starts_with(b"RIFF") && w.ends_with(b"WAVE");
+        bytes.windows(12).any(is_wav) || bytes.windows(STRETCH).any(|w| stretches.contains(w))
     }
 
     fn assert_save_failure_keeps(kept: usize, failed_segment: u32, stage: Stage, effect: Effect) {

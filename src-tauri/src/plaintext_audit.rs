@@ -4,7 +4,8 @@
 //!
 //! The microphone, the speaker, and Whisper are stand-ins, and no webview runs.
 //! Files that come and go within a stage, memory, swap, and the system's own
-//! crash reports are out of reach here.
+//! crash reports are out of reach here. So is audio in another form than 16-bit
+//! samples, such as numbers printed as text.
 
 use std::{
     env, fs,
@@ -25,7 +26,8 @@ use crate::{
     overlap::OverlapCheck,
     playback::{OutputStream, Source, Speaker},
     recording::tests::{
-        assert_no_plaintext, record_then_exit, record_visit, wait_for_recording_child, RATE,
+        assert_no_plaintext, has_audio, record_then_exit, record_visit, wait_for_recording_child,
+        RATE,
     },
     saved_visits::{
         synthetic::{id, wav},
@@ -96,6 +98,7 @@ impl Sandbox {
         assert_no_plaintext(self.0.path(), &audio());
         assert_no_text(self.0.path());
         assert_eq!(text_in(output), None, "printed");
+        assert!(!has_audio(output, &audio()), "printed audio");
         let folder = self.0.path().file_name().unwrap().to_str().unwrap();
         assert!(!contains(output, folder), "printed a path");
     }
@@ -115,6 +118,8 @@ fn visits(home: &Path) -> Vec<PathBuf> {
 fn assert_no_text(folder: &Path) {
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert_eq!(text_in(name.as_bytes()), None, "file name");
         if path.is_dir() {
             assert_no_text(&path);
         } else {
@@ -124,13 +129,18 @@ fn assert_no_text(folder: &Path) {
 }
 
 fn text_in(bytes: &[u8]) -> Option<&'static str> {
-    [TEXT.trim(), PASSPHRASE, CODE, "AGE-SECRET-KEY"]
+    let words = ["Pat Example", "imaginary teaspoons"];
+    words
         .into_iter()
+        .chain([PASSPHRASE, CODE, "AGE-SECRET-KEY"])
         .find(|text| contains(bytes, text))
 }
 
 fn contains(bytes: &[u8], text: &str) -> bool {
-    bytes.windows(text.len()).any(|w| w == text.as_bytes())
+    let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    [text.as_bytes(), &utf16]
+        .iter()
+        .any(|text| bytes.windows(text.len()).any(|w| w == *text))
 }
 
 struct SilentSpeaker;
@@ -247,12 +257,15 @@ fn a_visit_leaves_nothing_readable_at_any_stage() {
 fn the_audit_notices_readable_files_and_output() {
     let pcm: Vec<_> = audio().iter().flat_map(|s| s.to_le_bytes()).collect();
     let locked = |secret: &[u8]| [b"age-encryption.org/v1\n".as_slice(), secret].concat();
+    let utf16 = TEXT.encode_utf16().flat_map(u16::to_le_bytes).collect();
     Sandbox::new().audit(b"running 1 test");
     for (name, bytes) in [
         ("temp/upload.wav", wav(RATE, &audio())),
         ("temp/raw.age", locked(&pcm)),
         ("work/transcript.age", locked(TEXT.as_bytes())),
         ("home/library.txt", PASSPHRASE.into()),
+        ("home/utf16.txt", utf16),
+        ("temp/Pat Example.txt", vec![]),
         ("data/app.log", b"started".to_vec()),
     ] {
         let sandbox = Sandbox::new();
@@ -261,8 +274,14 @@ fn the_audit_notices_readable_files_and_output() {
         assert!(audit.is_err(), "missed {name}");
     }
     let sandbox = Sandbox::new();
-    for output in [TEXT.into(), sandbox.folder("home").display().to_string()] {
-        let audit = catch_unwind(AssertUnwindSafe(|| sandbox.audit(output.as_bytes())));
-        assert!(audit.is_err(), "missed output");
+    let path = sandbox.folder("home").display().to_string();
+    for (kind, output) in [
+        ("text", TEXT.into()),
+        ("path", path.into_bytes()),
+        ("samples", pcm),
+        ("WAV", wav(RATE, &[])),
+    ] {
+        let audit = catch_unwind(AssertUnwindSafe(|| sandbox.audit(&output)));
+        assert!(audit.is_err(), "missed {kind} in the output");
     }
 }
