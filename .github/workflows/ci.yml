@@ -114,11 +114,16 @@ jobs:
       - run: npm run tauri build -- --bundles ${{ matrix.bundle }}
       - name: Install and open the macOS app
         if: runner.os == 'macOS'
+        timeout-minutes: 10
         run: bash .github/scripts/check-installer.sh src-tauri/target/release/bundle/dmg/*.dmg
       - name: Install, open, and uninstall the Windows app without WebView2 or the web
         if: runner.os == 'Windows'
         timeout-minutes: 10
         run: ./.github/scripts/check-offline-setup.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
+      - name: Watch the installed Windows app and WebView2 for outbound connections
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: ./.github/scripts/check-network-windows.ps1 (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
       - uses: actions/upload-artifact@v7
         with:
           path: src-tauri/target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.bundle == 'dmg' && 'dmg' || 'exe' }}
