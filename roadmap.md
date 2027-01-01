@@ -217,8 +217,8 @@ canceling or failing at any stage loses no audio.
       files, and logs after recording, transcription, a crash, and deletion.
 - [ ] Get outside review of the consent wording and the transcript warning in
       both languages.
-- [ ] Check keyboard use, a screen reader, large text, and dark mode in both
-      languages.
+- [ ] Check [keyboard use, a screen reader, large text, and dark mode](docs/accessibility-checks.md)
+      in both languages.
 - [ ] Apply Jorge's signing decision. If approved, sign the Windows installer and
       sign and notarize the macOS app. If not, publish checksums and tested steps
       for opening the unsigned app.
