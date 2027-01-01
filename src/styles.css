@@ -1,5 +1,8 @@
 :root {
   color-scheme: light dark;
+  /* WebKit can leave part of a focused field outside the scroll padding.
+     Reserve the header height plus room for the field and focus ring. */
+  scroll-padding-block: 7rem 2rem;
   --background: #f2f4f5;
   --surface: #ffffff;
   --text: #16201f;
@@ -20,6 +23,13 @@
   font-family: system-ui, sans-serif;
   font-size: 112.5%;
   line-height: 1.5;
+}
+
+/* Leave room for the language picker to wrap below the app name. */
+@media (max-width: 36em) {
+  :root {
+    scroll-padding-top: 10rem;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -123,19 +133,20 @@ ol {
   color: var(--on-accent);
 }
 
+/* WebKit drops :focus-visible when arrow keys move between radio buttons. */
+.language-picker input:focus + span {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
 /* High contrast mode removes backgrounds, which alone show this choice. */
 @media (forced-colors: active) {
   .language-picker input:checked + span {
     background: Highlight;
     color: HighlightText;
+    outline-color: CanvasText;
     forced-color-adjust: none;
   }
-}
-
-/* WebKit drops :focus-visible when arrow keys move between radio buttons. */
-.language-picker input:focus + span {
-  outline: 3px solid var(--text);
-  outline-offset: 2px;
 }
 
 main {

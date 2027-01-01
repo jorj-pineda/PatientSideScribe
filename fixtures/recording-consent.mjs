@@ -91,12 +91,49 @@ export async function checkRecordingConsent(page) {
 
   for (const labels of cases) {
     await page.goto("/");
-    await page.getByRole("radio", { name: labels.language }).check();
+    const language = page.getByRole("radio", { name: labels.language });
+    await language.waitFor();
+    await page.keyboard.press("Tab");
+    if (!(await language.isChecked())) await page.keyboard.press("ArrowRight");
+    assert.ok(await language.evaluate(input => input.checked && input === document.activeElement));
     const picker = page.locator(".language-picker");
     assert.notEqual(
       await highContrastFill(picker.locator("input:checked + span"), 6),
       await highContrastFill(picker.locator("input:not(:checked) + span"), 6),
     );
+    await page.emulateMedia({ forcedColors: "active" });
+    const ring = picker.locator("input:focus + span");
+    assert.ok(await ring.evaluate(span => {
+      const style = getComputedStyle(span);
+      return style.outlineStyle !== "none" &&
+        style.outlineColor === getComputedStyle(document.body).color;
+    }), "The language focus ring should use the system text color");
+    await page.emulateMedia({ forcedColors: null });
+
+    // Tab to the last model panel, then check that the sticky header never
+    // hides the focused control on the way back to Record.
+    await page.locator("main section:last-child button").waitFor();
+    const originalSize = page.viewportSize();
+    for (const [width, height] of [[960, 760], [360, 480]]) {
+      await page.setViewportSize({ width, height });
+      const controls = page.locator("main :is(button, input):enabled:visible");
+      const count = await controls.count();
+      for (let i = 0; i < count; i++) await page.keyboard.press("Tab");
+      assert.ok(await controls.last().evaluate(control => control === document.activeElement));
+      const headerBottom = await page.locator("header").evaluate(header =>
+        header.getBoundingClientRect().bottom
+      );
+      for (let i = count - 2; i >= 0; i--) {
+        await page.keyboard.press("Shift+Tab");
+        const control = controls.nth(i);
+        assert.ok(await control.evaluate(el => el === document.activeElement));
+        const { y, height: controlHeight } = await control.boundingBox();
+        assert.ok(y >= headerBottom + 5, `Header covers focus on control ${i + 1} at ${width}px`);
+        assert.ok(y + controlHeight + 5 <= height, `Focus extends below the window at ${width}px`);
+      }
+      await page.keyboard.press("Shift+Tab");
+    }
+    await page.setViewportSize(originalSize);
     const light = page.locator(".light");
     const dialog = page.getByRole("dialog", { name: labels.title });
     const consent = dialog.getByRole("checkbox", { name: labels.acknowledge });
