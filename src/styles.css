@@ -123,6 +123,15 @@ ol {
   color: var(--on-accent);
 }
 
+/* High contrast mode removes backgrounds, which alone show this choice. */
+@media (forced-colors: active) {
+  .language-picker input:checked + span {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
 /* WebKit drops :focus-visible when arrow keys move between radio buttons. */
 .language-picker input:focus + span {
   outline: 3px solid var(--text);
@@ -295,6 +304,15 @@ h2 {
 .recording .light {
   background: var(--record);
   border-color: var(--record);
+}
+
+/* Without a fill, this looks the same as before recording starts. */
+@media (forced-colors: active) {
+  .recording .light {
+    background: CanvasText;
+    border-color: CanvasText;
+    forced-color-adjust: none;
+  }
 }
 
 .elapsed {

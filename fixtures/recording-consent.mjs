@@ -76,9 +76,28 @@ export async function checkRecordingConsent(page) {
     };
   });
 
+  /**
+   * The color drawn just inside the left edge in high contrast mode. Computed
+   * styles still give the color that the mode replaced.
+   */
+  async function highContrastFill(locator, inset) {
+    await page.emulateMedia({ forcedColors: "active" });
+    const { x, y, height } = await locator.boundingBox();
+    const clip = { x: Math.round(x + inset), y: Math.round(y + height / 2), width: 1, height: 1 };
+    const pixel = await page.screenshot({ clip });
+    await page.emulateMedia({ forcedColors: null });
+    return pixel.toString("base64");
+  }
+
   for (const labels of cases) {
     await page.goto("/");
     await page.getByRole("radio", { name: labels.language }).check();
+    const picker = page.locator(".language-picker");
+    assert.notEqual(
+      await highContrastFill(picker.locator("input:checked + span"), 6),
+      await highContrastFill(picker.locator("input:not(:checked) + span"), 6),
+    );
+    const light = page.locator(".light");
     const dialog = page.getByRole("dialog", { name: labels.title });
     const consent = dialog.getByRole("checkbox", { name: labels.acknowledge });
     const start = dialog.getByRole("button", { name: labels.start });
@@ -143,8 +162,10 @@ export async function checkRecordingConsent(page) {
 
     await openAndConfirm(labels.retry);
     await submitConsent("4");
+    const startingFill = await highContrastFill(light, 11);
     await page.evaluate(() => window.beginCapture());
     await page.getByRole("heading", { name: labels.recording, exact: true }).waitFor();
+    assert.notEqual(await highContrastFill(light, 11), startingFill);
     await page.getByText(labels.lid).waitFor();
     assert.equal(await page.getByText(labels.maySleep).count(), 0);
     await page.evaluate(() => (window.maySleep = true));
