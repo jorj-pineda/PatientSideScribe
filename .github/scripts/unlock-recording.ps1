@@ -22,9 +22,12 @@ function Wait-Control($Type, [scriptblock]$Test) {
     $handle = (Get-Process -Id $AppId).MainWindowHandle
     if ($handle -ne 0) {
       foreach ($control in $element::FromHandle($handle).FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-        try { $current = $control.Current } catch { continue }
-        $seen += "$($current.ControlType.ProgrammaticName) '$($current.Name)'"
-        if ($current.ControlType -eq $Type -and $current.IsEnabled -and (& $Test $current.Name)) { return $control }
+        # A control can go away between two reads.
+        try {
+          $name, $kind, $enabled = $control.Current.Name, $control.Current.ControlType, $control.Current.IsEnabled
+        } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
+        $seen += "$($kind.ProgrammaticName) '$name'"
+        if ($kind -eq $Type -and $enabled -and (& $Test $name)) { return $control }
       }
     }
     Start-Sleep -Milliseconds 500
