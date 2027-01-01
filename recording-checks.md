@@ -13,7 +13,7 @@ Run the same checks on a physical Mac.
 - Under **Your recordings**, enter a disposable passphrase of at least 12
   characters twice. Select **Continue**. Write the recovery code on paper.
   Select **I wrote it down**, enter the code, and select **Finish setup**.
-  Keep both secrets private until you finish every check.
+  Keep both secrets until you finish every check. Do not share them.
 - On Windows, run `powercfg /a` before testing. Note whether the available
   sleep states include **Standby (S0 Low Power Idle)**.
 - Before **each** recording, ask everyone present out loud for permission.
@@ -51,15 +51,16 @@ before interrupting so you can check that earlier audio survived.
    Check for an explanation and no saved recording. Restore access. If the
    system asks, quit and reopen the app. Confirm that capture requires
    fresh consent.
-3. **Switch apps.** Start a new recording. Read the exchange before and
-   after switching. Stop from the Mac menu bar or Windows system tray.
-   Check that the indicator clears.
+3. **Switch apps.** Open Terminal on a Mac, or a terminal as administrator
+   on Windows. Start a new recording. Read the exchange before and after
+   switching to the terminal. Check the request to stay awake. Ignore other
+   entries, such as audio drivers.
+   - On a Mac, run `pmset -g assertions`. Look for **Working on a recording**.
+   - On Windows, run `powercfg /requests`. Look for `patient-side-scribe.exe`.
+
+   Stop from the Mac menu bar or Windows system tray. Check that the
+   indicator clears. Run the command again and check that the entry is gone.
    Return to the app and listen for both exchanges.
-   Check the request to stay awake once while recording and once after Stop.
-   On a Mac, run `pmset -g assertions` in Terminal and look for
-   **Working on a recording**. On Windows, run `powercfg /requests` in a
-   terminal opened as administrator and look for `patient-side-scribe.exe`.
-   It should appear while recording and be gone after Stop.
 4. **Disconnect.** Select an external microphone in system settings. Verify
    its name in the prompt. Start recording, then disconnect it after the
    exchange. Check for an interruption, playable earlier speech and no
