@@ -613,6 +613,22 @@ async function checkOverlap(page, labels) {
     assert.ok(texts[6].includes("1:02:11.0–1:02:12.0"));
   };
   await checkMarks();
+
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 480 });
+  const largeText = await page.addStyleTag({ content: ":root { font-size: 225% }" });
+  await rows.getByRole("button").last().press("Tab");
+  const closeButton = page.getByRole("button", { name: labels.close, exact: true });
+  assert.ok(await closeButton.evaluate(button => {
+    const { top, bottom, left, right } = button.getBoundingClientRect();
+    const x = (left + right) / 2;
+    return document.activeElement === button &&
+      [top + 1, bottom - 1].every(y => button.contains(document.elementFromPoint(x, y)));
+  }), "Close recording should be fully visible after tabbing through the transcript");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await largeText.evaluate(style => style.remove());
+  await page.setViewportSize(viewport);
+
   // One button for each interval that still has audio.
   assert.deepEqual(
     (await reviews.allInnerTexts()).map(name => name.replace("▶", "").trim()),

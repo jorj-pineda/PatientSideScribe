@@ -640,3 +640,62 @@ h2 {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+#root {
+  container-type: inline-size;
+}
+
+/* Measure the space available at the patient's text size. */
+@container (max-width: 24rem) {
+  .app-header {
+    position: static;
+  }
+
+  .app-header,
+  main,
+  .panel,
+  .panel dialog,
+  .language-picker span {
+    padding-inline: 0.375rem;
+  }
+
+  .language-picker,
+  .times {
+    flex-wrap: wrap;
+  }
+
+  .language-picker,
+  .transcript.timed button.time,
+  .panel button.play {
+    min-width: 0;
+  }
+
+  .panel {
+    overflow-wrap: anywhere;
+  }
+
+  .panel h1 {
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .times {
+    overflow-wrap: normal;
+    column-gap: 0.5rem;
+  }
+
+  .transcript.timed .time {
+    flex-shrink: 1;
+  }
+
+  .overlap .time {
+    white-space: normal;
+  }
+}
+
+/* At the minimum window width the header scrolls away with the page. */
+@media (max-width: 24em) {
+  :root {
+    scroll-padding-block: 0.5rem;
+  }
+}
