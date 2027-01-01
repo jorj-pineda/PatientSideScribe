@@ -726,6 +726,18 @@ pub(crate) mod tests {
         assert_eq!(open_visit(&saved.folder).visit["version"], 3);
     }
 
+    /// Ends the process halfway through writing the second part.
+    pub(crate) fn record_then_exit(home: PathBuf, audio: &[i16], code: i32) {
+        let rig = Rig::with(FakeState {
+            fault_on_recording_thread: Some(Fault::new(2, Stage::PartialWrite, Effect::Exit(code))),
+            ..FakeState::default()
+        });
+        rig.recorder.start(home, &rig.answer(true), || ()).unwrap();
+        rig.wait_for(|status| matches!(status, Status::Recording(_)));
+        rig.hear(0, audio);
+        rig.wait_until_ended();
+    }
+
     /// Stands in for a microphone. The test decides when audio arrives.
     #[derive(Clone, Default)]
     struct FakeMicrophone(Arc<FakeState>);
@@ -1857,7 +1869,7 @@ pub(crate) mod tests {
         (count, has_end)
     }
 
-    fn assert_no_plaintext(folder: &Path, audio: &[i16]) {
+    pub(crate) fn assert_no_plaintext(folder: &Path, audio: &[i16]) {
         const STRETCH: usize = 16;
         let pcm: Vec<u8> = audio.iter().flat_map(|s| s.to_le_bytes()).collect();
         let stretches: HashSet<_> = pcm.as_chunks::<STRETCH>().0.iter().copied().collect();
