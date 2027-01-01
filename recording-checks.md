@@ -13,7 +13,7 @@ Run the same checks on a physical Mac.
 - Under **Your recordings**, enter a disposable passphrase of at least 12
   characters twice. Select **Continue**. Write the recovery code on paper.
   Select **I wrote it down**, enter the code, and select **Finish setup**.
-  Keep both secrets private.
+  Keep both secrets private until you finish every check.
 - On Windows, run `powercfg /a` before testing. Note whether the available
   sleep states include **Standby (S0 Low Power Idle)**.
 - Before **each** recording, ask everyone present out loud for permission.
@@ -48,12 +48,18 @@ before interrupting so you can check that earlier audio survived.
    Restore the original input.
 2. **Deny system access.** After consent, deny microphone access when asked.
    If there is no prompt, deny access in system settings before the attempt.
-   Check for an explanation and no saved recording. Restore access. Confirm
-   that capture requires fresh consent.
+   Check for an explanation and no saved recording. Restore access. If the
+   system asks, quit and reopen the app. Confirm that capture requires
+   fresh consent.
 3. **Switch apps.** Start a new recording. Read the exchange before and
    after switching. Stop from the Mac menu bar or Windows system tray.
    Check that the indicator clears.
    Return to the app and listen for both exchanges.
+   Check the request to stay awake once while recording and once after Stop.
+   On a Mac, run `pmset -g assertions` in Terminal and look for
+   **Working on a recording**. On Windows, run `powercfg /requests` in a
+   terminal opened as administrator and look for `patient-side-scribe.exe`.
+   It should appear while recording and be gone after Stop.
 4. **Disconnect.** Select an external microphone in system settings. Verify
    its name in the prompt. Start recording, then disconnect it after the
    exchange. Check for an interruption, playable earlier speech and no
@@ -100,6 +106,7 @@ Mark skipped checks as **untested** and say why.
 - Microphone name matches before and after switching inputs, indicator before consent:
 - App refusal and system permission denial:
 - App switching, indicator and menu bar or tray Stop:
+- Request to stay awake, while recording and after Stop:
 - Disconnect, Sleep and lid closure, including audio recovered and restart behavior:
 - List, unlock, playback, manual lock, idle lock, time asleep and deletion:
 
