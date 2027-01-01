@@ -400,9 +400,9 @@ Backup software may copy the model. If the app crashes during an import,
 a file named `import-….part` can stay there until the next import.
 
 OpenAI made the model and released it under the
-[MIT license](https://github.com/openai/whisper/blob/main/LICENSE). The file comes from the
-[whisper.cpp model repository](https://huggingface.co/ggerganov/whisper.cpp), which converted it
-to the format the app reads.
+[MIT license](https://github.com/openai/whisper/blob/main/LICENSE). The file is a copy
+converted to the format the app reads, from the
+[whisper.cpp model repository](https://huggingface.co/ggerganov/whisper.cpp).
 
 ### Add the overlapping voices model (optional)
 
