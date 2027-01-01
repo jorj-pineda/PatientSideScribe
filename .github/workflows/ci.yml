@@ -114,6 +114,7 @@ jobs:
       - run: npm run tauri build -- --bundles ${{ matrix.bundle }}
       - name: Install and open the macOS app
         if: runner.os == 'macOS'
+        timeout-minutes: 10
         run: bash .github/scripts/check-installer.sh src-tauri/target/release/bundle/dmg/*.dmg
       - name: Install, open, and uninstall the Windows app without WebView2 or the web
         if: runner.os == 'Windows'
