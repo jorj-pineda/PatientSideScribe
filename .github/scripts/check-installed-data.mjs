@@ -114,18 +114,12 @@ async function until(what, attempt) {
   }
 }
 
-async function unlockOnWindows() {
-  const { chromium } = await import("playwright");
-  const page = await until("connect to WebView2", async () => {
-    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debuggingPort}`);
-    const [found] = browser.contexts()[0].pages();
-    if (!found) throw new Error("no page yet");
-    return found;
-  });
-  await page.getByRole("button", { name: labels.choose }).click();
-  await page.getByLabel(labels.passphrase, { exact: true }).fill(passphrase);
-  await page.getByRole("button", { name: labels.unlock, exact: true }).click();
-  await page.getByText(labels.unlocked, { exact: true }).waitFor();
+function unlockOnWindows(pid) {
+  const driver = path.join(repo, ".github/scripts/unlock-recording.ps1");
+  const { choose, unlock, unlocked } = labels;
+  const args = [String(pid), choose, labels.passphrase, passphrase, unlock, unlocked];
+  const shell = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", driver];
+  execFileSync("powershell.exe", [...shell, ...args], { stdio: "inherit" });
 }
 
 async function unlockOnMac(pid) {
@@ -154,7 +148,6 @@ function systemLog() {
   return log;
 }
 
-const debuggingPort = 9222;
 const since = Date.now() - 2000;
 if (fs.existsSync(library)) throw new Error("This runner already has a library.");
 checkScan(since);
@@ -164,17 +157,11 @@ fs.cpSync(path.join(repo, "fixtures/synthetic-recording", visitId), path.join(li
 
 const printed = path.join(temp, "patient-side-scribe-output");
 const output = fs.openSync(printed, "w");
-const app = spawn(executable, {
-  stdio: ["ignore", output, output],
-  env: {
-    ...process.env,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debuggingPort}`,
-  },
-});
+const app = spawn(executable, { stdio: ["ignore", output, output] });
 const closed = new Promise((resolve, reject) => app.once("error", reject).once("exit", resolve));
 try {
   await Promise.race([
-    windows ? unlockOnWindows() : unlockOnMac(app.pid),
+    windows ? unlockOnWindows(app.pid) : unlockOnMac(app.pid),
     closed.then(code => {
       throw new Error(`The app exited with ${code}.`);
     }),
