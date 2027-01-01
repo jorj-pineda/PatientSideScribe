@@ -30,12 +30,14 @@ export function TranscriptPanel({
   language,
   visit,
   canCheckOverlap,
+  onSkipTranscript,
   onPlayFrom,
   onSessionError,
 }: {
   language: Language;
   visit: VisitDetails;
   canCheckOverlap: boolean;
+  onSkipTranscript: () => void;
   onPlayFrom: (positionMs: number) => void;
   onSessionError: (error: unknown) => void;
 }) {
@@ -240,7 +242,14 @@ export function TranscriptPanel({
           <p className="secondary">{text.chosenLanguage(text.languages[saved.language])}</p>
           <OverlapResult overlap={saved.overlap} text={text.overlap} />
           {!hasSpeech && <p>{text.noSpeech}</p>}
-          {visit.playable && hasSpeech && <p className="secondary">{text.playHint}</p>}
+          {visit.playable && hasSpeech && (
+            <>
+              <p className="secondary">{text.playHint}</p>
+              <button type="button" className="skip-transcript" onClick={onSkipTranscript}>
+                {text.skipTranscript}
+              </button>
+            </>
+          )}
           <Entries
             ref={listRef}
             entries={saved.entries}

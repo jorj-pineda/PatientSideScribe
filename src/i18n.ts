@@ -210,6 +210,7 @@ type TranscriptionMessages = {
   /** The wording in AGENTS.md. It needs outside review before release. */
   warning: string;
   gap: (from: string, until: string) => string;
+  skipTranscript: string;
   playHint: string;
   playLine: (time: string) => string;
   overlap: {
@@ -526,6 +527,7 @@ export const messages: Record<Language, Messages> = {
         "This transcript was created by a local AI model. It can miss words, get them wrong, or include words nobody said. Play the recording to check anything important, such as medicines, doses, and instructions.",
       gap: (from, until) =>
         `The audio from ${from} to ${until} is missing or damaged, so it has no transcript.`,
+      skipTranscript: "Skip transcript",
       playHint: "Select a line to play the recording from there.",
       playLine: (time) => `Play ${time}`,
       overlap: {
@@ -919,6 +921,7 @@ export const messages: Record<Language, Messages> = {
         "Un modelo de IA local creó esta transcripción. Puede omitir palabras, equivocarse o incluir palabras que nadie dijo. Escuche la grabación para comprobar todo lo importante, como medicinas, dosis e indicaciones.",
       gap: (from, until) =>
         `El audio de ${from} a ${until} falta o está dañado, así que no tiene transcripción.`,
+      skipTranscript: "Saltar la transcripción",
       playHint: "Elija una línea para reproducir la grabación desde ahí.",
       playLine: (time) => `Reproducir ${time}`,
       overlap: {

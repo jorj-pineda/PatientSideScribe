@@ -643,7 +643,8 @@ h2 {
   background: transparent;
 }
 
-.visually-hidden {
+.visually-hidden,
+.skip-transcript:not(:focus) {
   position: absolute;
   width: 1px;
   height: 1px;

@@ -490,6 +490,7 @@ function OpenVisit({
   const heading = useRef<HTMLHeadingElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const player = useRef<PlayerControls>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const { ending } = visit;
   const confirmedAt = formatTime(visit.confirmedAtUnixMs, language);
   const length = clockMs(visit.durationMs);
@@ -528,12 +529,13 @@ function OpenVisit({
         language={language}
         visit={visit}
         canCheckOverlap={canCheckOverlap}
+        onSkipTranscript={() => closeButton.current?.focus()}
         onPlayFrom={(positionMs) => player.current?.playFrom(positionMs)}
         onSessionError={onSessionError}
       />
 
       <div className="actions">
-        <button type="button" onClick={onClose}>
+        <button ref={closeButton} type="button" onClick={onClose}>
           {text.close}
         </button>
         <button

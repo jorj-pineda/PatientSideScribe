@@ -7,6 +7,7 @@ const cases = [
     unlock: "Unlock library",
     openVisit: "Open",
     close: "Close recording",
+    skip: "Skip transcript",
     region: "Transcript of this recording",
     about: "The app encrypts the transcript and saves it with this recording.",
     playLine: "Play 1:02:03–1:02:05",
@@ -53,6 +54,7 @@ const cases = [
     unlock: "Desbloquear biblioteca",
     openVisit: "Abrir",
     close: "Cerrar la grabación",
+    skip: "Saltar la transcripción",
     region: "Transcripción de la grabación",
     about: "La transcripción se guarda cifrada junto con la grabación.",
     playLine: "Reproducir 1:02:03–1:02:05",
@@ -442,6 +444,33 @@ async function checkTranscription(page, labels) {
   await page.evaluate(() => (window.playable = true));
   await close();
   await panel.waitFor({ state: "detached" });
+  const longTranscript = Array.from({ length: 100 }, (_, index) => ({
+    kind: "speech",
+    startMs: index * 4000,
+    endMs: (index + 1) * 4000,
+    text: `Synthetic line ${index + 1}`,
+  }));
+  await save(ready(longTranscript));
+  await opener.click();
+  await panel.getByText(labels.warning, { exact: true }).waitFor();
+  assert.equal(await rows.getByRole("button").count(), 100);
+  const focused = locator => locator.evaluate(element => element === document.activeElement);
+  await button("again").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await focused(button("skip")));
+  assert.ok(await button("skip").evaluate(element => element.clientWidth >= element.scrollWidth));
+  await page.keyboard.press("Tab");
+  assert.ok(await focused(button("playFirst")));
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await focused(button("skip")));
+  const beforeSkip = await calls();
+  await page.keyboard.press("Enter");
+  assert.ok(await focused(page.getByRole("button", { name: labels.close, exact: true })));
+  assert.equal(await page.evaluate(() => window.open), true);
+  assert.deepEqual(await page.evaluate(() => window.moves), []);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.deepEqual(await calls(), beforeSkip);
+  console.log(`Transcript keyboard skip passed (${labels.language})`);
   console.log(`Transcription passed (${labels.language})`);
 }
 
