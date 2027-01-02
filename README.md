@@ -399,6 +399,11 @@ To remove the model, quit the app and delete that folder. This does not affect r
 Backup software may copy the model. If the app crashes during an import,
 a file named `import-….part` can stay there until the next import.
 
+OpenAI made the model and released it under the
+[MIT license](https://github.com/openai/whisper/blob/main/LICENSE). The file is a copy
+converted to the format the app reads, from the
+[whisper.cpp model repository](https://huggingface.co/ggerganov/whisper.cpp).
+
 ### Add the overlapping voices model (optional)
 
 With this 6 MB model, the app can mark moments where voices may overlap. You can transcribe
