@@ -122,7 +122,7 @@ you verify the source of the build.
 
 1. Sign in to GitHub and open a successful push to `main` on the
    [CI page](https://github.com/jorj-pineda/PatientSideScribe/actions/workflows/ci.yml).
-   For a test branch, use only a run you requested and verify the repository,
+   For a test branch, use only a successful run you requested and verify the repository,
    branch and commit before downloading.
 2. Under **Artifacts**, download the `.dmg` file for a Mac or the `.exe` file for
    Windows. GitHub deletes these files after 90 days.

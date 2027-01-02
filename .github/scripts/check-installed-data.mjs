@@ -8,17 +8,18 @@
 // Application event log. macOS closes the app with SIGTERM, Windows by closing
 // its window. Paths outside the app's known folders that stay unreadable are
 // listed and do not fail the check.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   addRecording,
   closeAndReopen,
-  drive,
+  forceQuit,
   home,
   library,
   passphrase,
+  runApp,
   temp,
   unlock,
   unlockAndDelete,
@@ -156,45 +157,15 @@ const since = Date.now() - 2000;
 const visitFiles = addRecording();
 checkScan(since);
 
-/** Without /F, this closes the window as a patient would. */
-function close(app) {
-  if (windows) execFileSync("taskkill", ["/PID", String(app.pid)]);
-  else if (!app.kill()) throw new Error("The app was already gone.");
-}
-
-function forceQuit(app) {
-  if (!app.kill("SIGKILL")) throw new Error("The app was already gone.");
-}
-
 /** Runs the app once. Returns when it started. */
 async function use(steps, end) {
   const output = fs.openSync(printed, "w");
   const launched = Date.now();
-  const app = spawn(executable, { stdio: ["ignore", output, output] });
-  const closed = new Promise((resolve, reject) => app.once("error", reject).once("exit", resolve));
   try {
-    await Promise.race([
-      drive(app.pid, steps),
-      closed.then(code => {
-        throw new Error(`The app exited with ${code}.`);
-      }),
-    ]);
-    // Lets the webview save what it wants to keep.
-    await sleep(5000);
-    if (app.exitCode !== null || app.signalCode !== null) throw new Error("The app ended by itself.");
-    end(app);
-    await Promise.race([
-      closed,
-      sleep(30_000, undefined, { ref: false }).then(() => {
-        throw new Error("The app did not close.");
-      }),
-    ]);
+    await runApp(executable, steps, { output, end });
   } finally {
-    app.kill("SIGKILL");
     fs.closeSync(output);
   }
-  // Helper processes write their last files after the app is gone.
-  await sleep(5000);
   return launched;
 }
 
@@ -216,14 +187,14 @@ async function audit(what, launched, visitFiles) {
 
 const fromWebview = await audit(
   "Closed recording, rejected wrong passphrase, reopened and quit",
-  await use(closeAndReopen, close),
+  await use(closeAndReopen),
   visitFiles,
 );
 if (fromWebview === 0) throw new Error(`The webview wrote nothing in ${webviewData}.`);
 
 await audit("Killed while unlocked", await use(unlock, forceQuit), visitFiles);
 
-const launched = await use(unlockAndDelete, close);
+const launched = await use(unlockAndDelete);
 if (fs.existsSync(visitFolder)) throw new Error("The app did not delete the recording's folder.");
 await audit("Deleted", launched, []);
 process.exit();
